@@ -1686,3 +1686,13 @@
 }
 .bk-review-btn:hover { background: #f8fafc; border-color: #cbd5e1; }
 .bk-review-btn i { font-size: 0.9rem; color: #f59e0b; }
+
+/* After a review request has been sent (per device): a "Review sent" chip
+   plus a compact "Send again" button, side by side. */
+.bk-review-sent {
+  display: inline-flex; align-items: center; gap: 0.35rem; flex: 1;
+  padding: 0.5rem 0.6rem; border-radius: 8px;
+  background: #ecfdf5; color: #047857; font-size: 0.8rem; font-weight: 600;
+}
+.bk-review-sent i { color: #10b981; }
+.bk-review-btn.bk-review-again { width: auto; flex: none; white-space: nowrap; }

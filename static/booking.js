@@ -1371,37 +1371,29 @@ function renderBookings() {
   today.setHours(0, 0, 0, 0);
 
   filteredBookings = bookings.filter((booking) => {
-    if (
-      booking.status === "cancelled" &&
-      currentBookingFilter !== "cancelled"
-    ) {
-      return false;
-    }
+    const status = booking.status;
 
-    if (
-      booking.status === "checked_in" &&
-      currentBookingFilter !== "completed"
-    ) {
-      return false;
-    }
+    // "All" = every booking, whatever its status (the separate tabs below
+    // carve out the subsets). "Cancelled"/"Checked In" each show only their
+    // own status.
+    if (currentBookingFilter === "all") return true;
+    if (currentBookingFilter === "cancelled") return status === "cancelled";
+    if (currentBookingFilter === "completed") return status === "checked_in";
 
-    // For upcoming filter, only show confirmed bookings with future check-in
+    // "Upcoming" = confirmed bookings checking in today or later.
     if (currentBookingFilter === "upcoming") {
       const checkInDate = new Date(booking.check_in_date);
-      return booking.status === "confirmed" && checkInDate >= today;
+      checkInDate.setHours(0, 0, 0, 0);
+      return status === "confirmed" && checkInDate.getTime() >= today.getTime();
     }
 
-    // For today filter, show confirmed bookings with today's check-in
+    // "Today" = confirmed bookings checking in today.
     if (currentBookingFilter === "today") {
       const checkInDate = new Date(booking.check_in_date);
       checkInDate.setHours(0, 0, 0, 0);
-      return (
-        booking.status === "confirmed" &&
-        checkInDate.getTime() === today.getTime()
-      );
+      return status === "confirmed" && checkInDate.getTime() === today.getTime();
     }
 
-    // For all filter, show all bookings regardless of status
     return true;
   });
 
@@ -1562,11 +1554,17 @@ function renderBookings() {
              onclick="event.stopPropagation(); sendWaConfirmFromCard('${booking.booking_id}')">
              <i class="fab fa-whatsapp" aria-hidden="true"></i> Confirm on WhatsApp</button>`
         : "";
+    const reviewSent = _reviewSentSet().has(booking.booking_id);
     const reviewBtn =
       isCompletedView && booking.guest_mobile
-        ? `<button type="button" class="bk-review-btn" title="Open WhatsApp to ask this guest for a Google review"
-             onclick="event.stopPropagation(); sendReviewRequest('${booking.booking_id}')">
-             <i class="far fa-star" aria-hidden="true"></i> Ask for review</button>`
+        ? (reviewSent
+            ? `<span class="bk-review-sent"><i class="fas fa-check-circle" aria-hidden="true"></i> Review sent</span>
+               <button type="button" class="bk-review-btn bk-review-again" title="Ask this guest for a Google review again"
+                 onclick="event.stopPropagation(); sendReviewRequest('${booking.booking_id}')">
+                 <i class="far fa-star" aria-hidden="true"></i> Send again</button>`
+            : `<button type="button" class="bk-review-btn" title="Open WhatsApp to ask this guest for a Google review"
+                 onclick="event.stopPropagation(); sendReviewRequest('${booking.booking_id}')">
+                 <i class="far fa-star" aria-hidden="true"></i> Ask for review</button>`)
         : "";
     // Bill number is resolved after render (one batched call per Completed view).
     const billNoSlot =
@@ -4799,6 +4797,27 @@ const GOOGLE_REVIEW_URL = "https://search.google.com/local/writereview?placeid=C
 
 // Completed-tab Review button: open the guest's WhatsApp with a pre-filled
 // review request for staff to read over and send by hand.
+// Which bookings have had a review request sent — tracked PER DEVICE
+// (localStorage), same as the web-confirm cue. Lets the card show "Review
+// sent" with a "Send again" option instead of a plain "Ask for review".
+const _REVIEW_SENT_KEY = "cibara_review_sent";
+function _reviewSentSet() {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(_REVIEW_SENT_KEY) || "[]"));
+  } catch (e) {
+    return new Set();
+  }
+}
+function _markReviewSent(bookingId) {
+  try {
+    const s = _reviewSentSet();
+    s.add(bookingId);
+    localStorage.setItem(_REVIEW_SENT_KEY, JSON.stringify([...s]));
+  } catch (e) {
+    /* storage unavailable — the "sent" state just won't persist */
+  }
+}
+
 function sendReviewRequest(bookingId) {
   const bk = (bookings || []).find((b) => b.booking_id === bookingId);
   if (!bk) { showNotification("Booking not found", "error"); return; }
@@ -4809,6 +4828,8 @@ function sendReviewRequest(bookingId) {
     + `We hope you had a great stay. If you have a moment, a quick Google review would mean a lot to us 🙏`;
   if (GOOGLE_REVIEW_URL) msg += `\n\nLeave a review here: ${GOOGLE_REVIEW_URL}`;
   _waOpen(phone, msg);
+  _markReviewSent(bookingId);
+  if (typeof renderBookings === "function") renderBookings();
 }
 
 // Fill the "Bill …" chips on the Completed tab from one batched server lookup.

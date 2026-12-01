@@ -1250,6 +1250,7 @@ function initDocCamera() {
   });
   document.getElementById('doc-viewer-prev')?.addEventListener('click', () => navigateViewer(-1));
   document.getElementById('doc-viewer-next')?.addEventListener('click', () => navigateViewer(+1));
+  document.getElementById('doc-viewer-rotate')?.addEventListener('click', _rotateViewer);
 
   // Delete stored photo from viewer
   document.getElementById('doc-viewer-delete-btn')?.addEventListener('click', _deleteViewerPhoto);
@@ -1281,6 +1282,8 @@ function initDocCamera() {
       const zoomed = mainImg.classList.toggle('doc-zoomed');
       mainImg.style.cursor = zoomed ? 'zoom-out' : 'zoom-in';
     });
+    // Shape the frame to the image + apply saved rotation once it has loaded.
+    mainImg.addEventListener('load', _fitViewerImage);
   }
 }
 
@@ -2079,6 +2082,61 @@ function _docIdFromUrl(url) {
   return m ? m[1] : '';
 }
 
+// ── Rotate a sideways ID photo (persisted PER DEVICE) ────────────────────────
+// Many guests photograph the card sideways. We store the chosen angle by doc id
+// in localStorage and re-apply it every time the photo is shown, so it opens the
+// same way next time on this machine. shortcut: per-device + viewer only (the
+// stored image is never re-encoded); upgrade to a server field if it must follow
+// the guest across devices or into the printed/full-size copy.
+const _DOC_ROT_KEY = 'cibara_doc_rot';
+function _docRotations() {
+  try { return JSON.parse(localStorage.getItem(_DOC_ROT_KEY) || '{}') || {}; }
+  catch (e) { return {}; }
+}
+function _getDocRotation(url) {
+  const id = _docIdFromUrl(url);
+  return id ? (Number(_docRotations()[id]) || 0) : 0;
+}
+function _setDocRotation(url, deg) {
+  const id = _docIdFromUrl(url);
+  if (!id) return;
+  try {
+    const m = _docRotations();
+    if (deg) m[id] = deg; else delete m[id];
+    localStorage.setItem(_DOC_ROT_KEY, JSON.stringify(m));
+  } catch (e) { /* storage unavailable — rotation just won't persist */ }
+}
+// Rotate the ELEMENT; at 90/270 scale it so the turned photo still fits the
+// stage width (the image fills the width, so after a quarter-turn its height
+// becomes the width and would otherwise overflow sideways).
+function _applyViewerRotation() {
+  const img = document.getElementById('doc-viewer-main-img');
+  if (!img || !_viewerUrls.length) return;
+  const q = ((_getDocRotation(_viewerUrls[_viewerCurrentIdx]) % 360) + 360) % 360;
+  let scale = 1;
+  if (q === 90 || q === 270) {
+    const stage = document.getElementById('doc-viewer-stage');
+    const stageW = stage ? stage.clientWidth : 0;
+    const imgH = img.clientHeight;   // rendered height becomes the width after the turn
+    if (stageW && imgH) scale = Math.min(1, stageW / imgH);
+  }
+  img.style.transform = q ? `rotate(${q}deg) scale(${scale})` : '';
+}
+function _rotateViewer() {
+  const url = _viewerUrls[_viewerCurrentIdx];
+  if (!url) return;
+  if (!_docIdFromUrl(url)) { _notify('This photo cannot be rotated yet', 'warning'); return; }
+  _setDocRotation(url, (_getDocRotation(url) + 90) % 360);
+  _fitViewerImage();
+}
+window._rotateViewer = _rotateViewer;
+
+// Sizing is pure CSS now (the image fills the width and the modal flexes to it),
+// so this only re-applies the saved rotation once the image has loaded.
+function _fitViewerImage() {
+  _applyViewerRotation();
+}
+
 // Header subtitle under "ID documents": the guest's name · mobile (no labels).
 // Captured-by lives in the Guest details footer, so it is not repeated here.
 // Falls back to the photo count until the name/mobile are known.
@@ -2332,6 +2390,9 @@ function setViewerPhoto(idx) {
     // Drop any zoom from the previous photo so each one opens fitted.
     mainImg.classList.remove('doc-zoomed');
     mainImg.style.cursor = 'zoom-in';
+    // Re-apply this photo's saved rotation (the <img> element keeps the transform
+    // across the thumb→display src swaps below).
+    _applyViewerRotation();
 
     const Secure = window.CibaraSecureImg;
     if (Secure && Secure.isSecure(url)) {

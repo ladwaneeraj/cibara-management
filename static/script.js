@@ -998,7 +998,7 @@ function renderRooms() {
     const upcoming = upcomingBookings[roomNumber];
     if (upcoming) {
       const hrs = upcoming.hours_until;
-      let dotColor, pulseClass;
+      let dotColor, pulseClass, urgency;
       // Colour escalates as check-in APPROACHES (countdown), not after it
       // passes. An overdue arrival (hrs <= 0) stays red — still the most
       // urgent state — but red now also appears in the final 3-hour window
@@ -1007,11 +1007,11 @@ function renderRooms() {
       //   yellow : <= 6 hrs out  — arrival approaching
       //   red    : <= 3 hrs out (incl. overdue) — imminent / now
       if (hrs <= 3) {
-        dotColor = "#f44336"; pulseClass = "pulse-red";     // <=3 hrs (incl. overdue)
+        dotColor = "#f44336"; pulseClass = "pulse-red"; urgency = "imminent";  // <=3 hrs (incl. overdue)
       } else if (hrs <= 6) {
-        dotColor = "#ffc107"; pulseClass = "pulse-amber";   // <=6 hrs — approaching
+        dotColor = "#ffc107"; pulseClass = "pulse-amber"; urgency = "soon";    // <=6 hrs — approaching
       } else {
-        dotColor = "#2196F3"; pulseClass = "pulse-blue";    // <=24 hrs — upcoming
+        dotColor = "#2196F3"; pulseClass = "pulse-blue"; urgency = "upcoming"; // <=24 hrs — upcoming
       }
       // Backend returns `name`; tolerate `guest_name` for forward-compat.
       const guestName = upcoming.name || upcoming.guest_name || "Guest";
@@ -1022,6 +1022,22 @@ function renderRooms() {
       // Escape double quotes so the title attribute can't be broken by guest names.
       const safeLabel = arrivalLabel.replace(/"/g, "&quot;");
       roomContent += `<div class="booking-indicator-dot ${pulseClass}" style="background:${dotColor};" title="${safeLabel}"></div>`;
+
+      // Visible on-card tag: a live countdown ("in 6h 12m", updated every 30 s by
+      // the renewal ticker) plus the guest's name, so staff see WHO is due and
+      // HOW SOON without tapping — tablets have no hover, which is how a room got
+      // given away before. Full date/time stays in the tooltip + warning dialog.
+      const firstName = String(guestName).trim().split(/\s+/)[0] || "Guest";
+      const _t = /^\d{1,2}:\d{2}/.test(checkInTime) ? checkInTime.slice(0, 5) : "12:00";
+      const dueMs = new Date(`${upcoming.check_in_date}T${_t}:00`).getTime();
+      const etaInit = isNaN(dueMs)
+        ? _arrivalChipText(upcoming.check_in_date, checkInTime, hrs)
+        : _arrivalCountdownText(dueMs - Date.now());
+      const dueAttr = isNaN(dueMs) ? "" : ` data-arrival-due="${dueMs}"`;
+      roomContent += `<div class="room-arrival-chip arr-${urgency}"${dueAttr} title="${safeLabel}">` +
+        `<span class="rac-line"><i class="far fa-clock"></i><span class="rac-eta">${escapeHtmlInline(etaInit)}</span></span>` +
+        `<span class="rac-name">${escapeHtmlInline(firstName)}</span>` +
+        `</div>`;
     }
 
     roomCard.innerHTML = roomContent;
@@ -1053,7 +1069,13 @@ function renderRooms() {
       }
 
       if (live.status === "vacant") {
-        showCheckinModal(roomNumber);
+        // Collision guard: this room looks free but has a booking due soon.
+        // Staff have given away a room reading the dot as "arriving late tonight"
+        // when the booking was 4 AM the NEXT day — so spell out the date + time
+        // in a styled dialog and make them confirm before a walk-in check-in.
+        const up = upcomingBookings[roomNumber];
+        if (up) _confirmWalkInOverBooking(roomNumber, up, () => showCheckinModal(roomNumber));
+        else showCheckinModal(roomNumber);
       } else if (live.status === "occupied") {
         // Prefetch payment history as soon as user taps the room card
         // so data is ready (or loading) by the time the modal opens.
@@ -1263,6 +1285,92 @@ function escapeHtmlInline(s) {
   return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
     return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
   });
+}
+
+// Compact chip text for the room tile: relative day + time, e.g.
+// "Today · 10:00 AM", "Tomorrow · 4:00 AM", "Thu 4 Dec · 2:00 PM", "Overdue · 10:00 AM".
+// Relative day is the key fix — "Tomorrow 4 AM" can't be misread as "tonight".
+function _arrivalChipText(dateStr, timeStr, hrs) {
+  const t = /^\d{1,2}:\d{2}/.test(timeStr || "") ? timeStr.slice(0, 5) : "";
+  let timePart = "";
+  if (t) {
+    const d = new Date(`${dateStr}T${t}:00`);
+    if (!isNaN(d.getTime())) {
+      timePart = d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true })
+        .toUpperCase().replace(/\s+/g, " ");
+    }
+  }
+  let dayPart;
+  if (hrs != null && hrs <= 0) {
+    dayPart = "Overdue";
+  } else {
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const that = new Date(`${dateStr}T00:00:00`);
+    const diff = isNaN(that.getTime()) ? null : Math.round((that - today) / 86400000);
+    if (diff === 0) dayPart = "Today";
+    else if (diff === 1) dayPart = "Tomorrow";
+    else dayPart = isNaN(that.getTime())
+      ? (dateStr || "")
+      : that.toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
+  }
+  return timePart ? `${dayPart} · ${timePart}` : dayPart;
+}
+
+// Live countdown for the room-tile pill, e.g. "in 6h 12m", "in 45m",
+// "Overdue 2h 05m". Re-rendered every 30 s by the renewal ticker so the number
+// changes while staff watch.
+function _arrivalCountdownText(ms) {
+  if (ms == null || isNaN(ms)) return "";
+  if (ms <= 0) {
+    const over = Math.round(-ms / 60000);
+    if (over < 60) return `Overdue ${over}m`;
+    const h = Math.floor(over / 60), m = over % 60;
+    return `Overdue ${h}h${m ? " " + String(m).padStart(2, "0") + "m" : ""}`;
+  }
+  const mins = Math.round(ms / 60000);
+  if (mins < 60) return `in ${mins}m`;
+  const h = Math.floor(mins / 60), m = mins % 60;
+  return `in ${h}h ${String(m).padStart(2, "0")}m`;
+}
+
+// Human arrival line, e.g. "Wed, 2 Dec, 4:00 am" — always shows the DATE so a
+// next-morning booking can't be mistaken for "later tonight".
+function _fmtArrival(date, time) {
+  if (!date) return "soon";
+  const t = /^\d{1,2}:\d{2}/.test(time || "") ? time.slice(0, 5) : "12:00";
+  const d = new Date(`${date}T${t}:00`);
+  if (isNaN(d.getTime())) return date + (time ? " " + time : "");
+  return d.toLocaleString("en-IN", {
+    weekday: "short", day: "numeric", month: "short",
+    hour: "numeric", minute: "2-digit", hour12: true,
+  });
+}
+
+// Styled warning before checking a walk-in into a room that already has a
+// booking due within the arrival window. Calls onProceed() only if confirmed.
+function _confirmWalkInOverBooking(room, up, onProceed) {
+  const guest = up.name || up.guest_name || "a guest";
+  const when = _fmtArrival(up.check_in_date, up.check_in_time);
+  const hrs = up.hours_until;
+  let rel = "";
+  if (hrs != null) {
+    if (hrs <= 0) rel = " — now overdue";
+    else if (hrs < 1) rel = ` — in about ${Math.max(1, Math.round(hrs * 60))} min`;
+    else rel = ` — in about ${Math.round(hrs)} hr`;
+  }
+  const opts = {
+    title: `Room ${room} is already booked`,
+    message: `${guest} is due ${when}${rel}. Checking a walk-in in here will clash with that booking.`,
+    iconClass: "fa-exclamation-triangle",
+    iconColor: "#f59e0b",
+    confirmLabel: "Check in anyway",
+    bgColor: "#c62828",
+  };
+  if (typeof window._showConfirmDialog === "function") {
+    window._showConfirmDialog(opts, onProceed);
+  } else if (window.confirm(`${opts.title}\n\n${opts.message}\n\nContinue anyway?`)) {
+    onProceed();
+  }
 }
 
 function _injectQualityCheckStyles() {
@@ -8088,6 +8196,18 @@ document.addEventListener("DOMContentLoaded", function () {
 
   function tick() {
     const now = Date.now();
+
+    // Live arrival countdown on the room-grid tiles (data-arrival-due = check-in
+    // epoch ms). Only the number text changes; colour is set at render time.
+    document.querySelectorAll("[data-arrival-due]").forEach((el) => {
+      const due = parseInt(el.getAttribute("data-arrival-due"), 10);
+      if (!due || isNaN(due)) return;
+      const eta = el.querySelector(".rac-eta");
+      if (!eta || typeof _arrivalCountdownText !== "function") return;
+      const txt = _arrivalCountdownText(due - now);
+      if (eta.textContent !== txt) eta.textContent = txt;
+    });
+
     const nodes = document.querySelectorAll("[data-renewal-due]");
     nodes.forEach((el) => {
       const due = parseInt(el.getAttribute("data-renewal-due"), 10);

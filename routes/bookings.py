@@ -51,10 +51,57 @@ def get_bookings():
             booking["booking_id"] = booking_doc.id
             bookings_list.append(booking)
         bookings_list.sort(key=lambda b: b.get("check_in_date", ""), reverse=True)
+
+        # Attach a reliable "ID on file" flag so the cards' ID-card icon shows for
+        # every guest who has any document — including docs added by staff, which
+        # never set the per-booking `id_collected` flag. One batched read of just
+        # the guests shown, only when the Bookings tab loads. Best-effort: a failure
+        # here never breaks the list.
+        try:
+            from services import id_docs
+            by_mobile = {}
+            for b in bookings_list:
+                m = id_docs.clean_mobile(b.get("guest_mobile"))
+                if m:
+                    by_mobile.setdefault(m, []).append(b)
+            if by_mobile:
+                refs = [db.collection("customers").document(m) for m in by_mobile]
+                for snap in db.get_all(refs):
+                    if not getattr(snap, "exists", False):
+                        continue
+                    cnt = int((snap.to_dict() or {}).get("id_doc_count") or 0)
+                    if cnt > 0:
+                        for b in by_mobile.get(snap.id, []):
+                            b["id_doc_count"] = cnt
+                            b["has_id_docs"] = True
+        except Exception as e:
+            logger.warning(f"get_bookings: id-doc flag join failed: {e}")
+
         return jsonify(success=True, bookings=bookings_list)
     except Exception as e:
         logger.error(f"Error getting bookings: {str(e)}")
         return jsonify(success=False, message=f"Error getting bookings: {str(e)}")
+
+@bookings_bp.route("/mark_booking_contacted", methods=["POST"])
+def mark_booking_contacted():
+    """Persist a 'we sent the guest their X' flag on the booking so the card's
+    Sent / Send-again state is shared across the shared front-desk devices
+    (it was localStorage-only, i.e. per device, and vanished on another PC).
+    Just a timestamp — no money/tax data.
+    """
+    try:
+        data = request.get_json(silent=True) or {}
+        bid = str(data.get("booking_id") or "").strip()
+        field = {"review": "review_sent_at",
+                 "confirm": "confirm_sent_at"}.get(str(data.get("kind") or "").strip())
+        if not bid or not field:
+            return jsonify(success=False, message="booking_id and a valid kind are required"), 400
+        bookings_ref.document(bid).set({field: datetime.now(IST).isoformat()}, merge=True)
+        return jsonify(success=True)
+    except Exception as e:
+        logger.error(f"mark_booking_contacted failed: {e}")
+        return jsonify(success=False, message=str(e)), 500
+
 
 @bookings_bp.route("/get_booking_bill_numbers", methods=["POST"])
 def get_booking_bill_numbers():

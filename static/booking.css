@@ -1696,3 +1696,6 @@
 }
 .bk-review-sent i { color: #10b981; }
 .bk-review-btn.bk-review-again { width: auto; flex: none; white-space: nowrap; }
+
+/* Same "sent + Send again" layout for the walk-in WhatsApp confirmation. */
+.bk-wa-btn.bk-wa-again { width: auto; flex: none; white-space: nowrap; }

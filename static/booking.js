@@ -1548,13 +1548,19 @@ function renderBookings() {
     // way to a Review button (opens the guest's WhatsApp with a pre-filled
     // Google-review request for staff to send) plus the invoice number.
     const isCompletedView = currentBookingFilter === "completed";
+    const waSent = !!booking.confirm_sent_at || _waConfirmSentSet().has(booking.booking_id);
     const waBtn =
       !isCompletedView && src !== "web" && booking.guest_mobile && booking.status !== "cancelled"
-        ? `<button type="button" class="bk-wa-btn" title="Send a WhatsApp confirmation to the guest"
-             onclick="event.stopPropagation(); sendWaConfirmFromCard('${booking.booking_id}')">
-             <i class="fab fa-whatsapp" aria-hidden="true"></i> Confirm on WhatsApp</button>`
+        ? (waSent
+            ? `<span class="bk-review-sent"><i class="fas fa-check-circle" aria-hidden="true"></i> Confirmation sent</span>
+               <button type="button" class="bk-wa-btn bk-wa-again" title="Send the WhatsApp confirmation to the guest again"
+                 onclick="event.stopPropagation(); sendWaConfirmFromCard('${booking.booking_id}')">
+                 <i class="fab fa-whatsapp" aria-hidden="true"></i> Send again</button>`
+            : `<button type="button" class="bk-wa-btn" title="Send a WhatsApp confirmation to the guest"
+                 onclick="event.stopPropagation(); sendWaConfirmFromCard('${booking.booking_id}')">
+                 <i class="fab fa-whatsapp" aria-hidden="true"></i> Confirm on WhatsApp</button>`)
         : "";
-    const reviewSent = _reviewSentSet().has(booking.booking_id);
+    const reviewSent = !!booking.review_sent_at || _reviewSentSet().has(booking.booking_id);
     const reviewBtn =
       isCompletedView && booking.guest_mobile
         ? (reviewSent
@@ -4596,7 +4602,6 @@ function _waSingleBookingMessage(bk, opts) {
   const nightsText = nights > 0 ? `${nights} night${nights !== 1 ? "s" : ""}` : "—";
   const acLine = bk.is_ac === true ? "\n• Room Type: ❄️ AC Room" : "";
 
-  const ratePerNight = bk.rate_per_night || 0;
   const totalAmount = bk.total_amount || 0;
   const paidAmount = bk.paid_amount || 0;
   const balance = bk.balance != null ? bk.balance : totalAmount - paidAmount;
@@ -4612,9 +4617,13 @@ function _waSingleBookingMessage(bk, opts) {
 🏷️ *Booking Source:* ${otaSourceLabel(src)} (Prepaid)
 • Payment already settled via ${otaSourceLabel(src)}`;
   } else {
+    // Derive the per-night rate from the whole-stay total (the server's rule,
+    // and what the Convert flow already does) so rate × nights always equals the
+    // total shown. The stored rate_per_night is NOT updated on booking edits, so
+    // trusting it printed a contradiction like "₹1200/night × 1 = ₹1800".
     const rateLineStr =
-      ratePerNight > 0 && nights > 0
-        ? `\n• Rate: ₹${ratePerNight}/night × ${nights} night${nights !== 1 ? "s" : ""} = ₹${totalAmount}`
+      nights > 0 && totalAmount > 0
+        ? `\n• Rate: ₹${Math.round(totalAmount / nights)}/night × ${nights} night${nights !== 1 ? "s" : ""} = ₹${totalAmount}`
         : `\n• Total Amount: ₹${totalAmount}`;
     paymentSection = `
 
@@ -4784,11 +4793,35 @@ async function sendWhatsAppBookingConfirmation() {
 // Fire the same free wa.me confirmation straight from a booking card, without
 // opening the details modal first. Reuses sendWhatsAppBookingConfirmation's
 // single/group/recipient handling via _activeBookingForWhatsApp.
+// Which walk-in bookings have had their WhatsApp confirmation sent — tracked
+// PER DEVICE (localStorage), same as the web-confirm cue and the review button.
+// Lets the card show "Confirmation sent" + a "Send again" button.
+const _WA_CONFIRM_SENT_KEY = "cibara_wa_confirm_sent";
+function _waConfirmSentSet() {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(_WA_CONFIRM_SENT_KEY) || "[]"));
+  } catch (e) {
+    return new Set();
+  }
+}
+function _markWaConfirmSent(bookingId) {
+  try {
+    const s = _waConfirmSentSet();
+    s.add(bookingId);
+    localStorage.setItem(_WA_CONFIRM_SENT_KEY, JSON.stringify([...s]));
+  } catch (e) {
+    /* storage unavailable — the "sent" state just won't persist */
+  }
+}
+
 function sendWaConfirmFromCard(bookingId) {
   const bk = (bookings || []).find((b) => b.booking_id === bookingId);
   if (!bk) { showNotification("Booking not found", "error"); return; }
   _activeBookingForWhatsApp = bk;
   sendWhatsAppBookingConfirmation();
+  _markWaConfirmSent(bookingId);
+  _markBookingContacted(bookingId, "confirm");
+  if (typeof renderBookings === "function") renderBookings();
 }
 
 // Cibara Comforts "write a review" deep link — opens Google's review form
@@ -4818,6 +4851,22 @@ function _markReviewSent(bookingId) {
   }
 }
 
+// Persist the Sent flag on the booking (server) so it survives reloads and is
+// shared across the front-desk devices, not just this browser. Also stamps the
+// in-memory booking so the card shows "Sent" at once. Fire-and-forget.
+function _markBookingContacted(bookingId, kind) {
+  const field = kind === "review" ? "review_sent_at" : "confirm_sent_at";
+  const bk = (bookings || []).find((b) => b.booking_id === bookingId);
+  if (bk) bk[field] = new Date().toISOString();
+  try {
+    apiFetch("/mark_booking_contacted", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ booking_id: bookingId, kind }),
+    }).catch(() => {});
+  } catch (e) { /* best effort — localStorage still covers this device */ }
+}
+
 function sendReviewRequest(bookingId) {
   const bk = (bookings || []).find((b) => b.booking_id === bookingId);
   if (!bk) { showNotification("Booking not found", "error"); return; }
@@ -4829,6 +4878,7 @@ function sendReviewRequest(bookingId) {
   if (GOOGLE_REVIEW_URL) msg += `\n\nLeave a review here: ${GOOGLE_REVIEW_URL}`;
   _waOpen(phone, msg);
   _markReviewSent(bookingId);
+  _markBookingContacted(bookingId, "review");
   if (typeof renderBookings === "function") renderBookings();
 }
 

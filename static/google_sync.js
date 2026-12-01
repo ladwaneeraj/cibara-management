@@ -71,21 +71,21 @@ const _modularAuthReady = new Promise((resolve) => {
   setTimeout(() => resolve(_mAuth.currentUser || null), 8000);
 });
 
-// A listener the rules refuse dies for good (the SDK does not retry), so
-// every subscription below reports that loudly instead of leaving a tile
-// silently frozen. One notice per collection, not one per retry.
-const _deniedOnce = new Set();
+// A listener the rules refuse dies for good (the SDK does not retry). Report it
+// to the console per collection, but show the user just ONE consolidated notice
+// per load — not a wall of a dozen identical toasts (one per collection), which
+// is what staff saw on every reload.
+let _deniedToastShown = false;
 function onListenerError(name) {
   return (err) => {
     const code = (err && err.code) || "unknown";
     console.error("Cibara sync: listener '" + name + "' failed (" + code + ")", err);
-    if (code !== "permission-denied" || _deniedOnce.has(name)) return;
-    _deniedOnce.add(name);
+    if (code !== "permission-denied" || _deniedToastShown) return;
+    _deniedToastShown = true;
     if (typeof showNotification === "function") {
       showNotification(
-        "Live updates for " + name + " are not available for your role. " +
-          "The screen may need a manual refresh.",
-        "warning", 8000,
+        "Live updates are limited for your access — the screen refreshes periodically.",
+        "warning", 5000,
       );
     }
   };

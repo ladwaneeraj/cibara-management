@@ -492,9 +492,12 @@
       }
       .doc-modal-card {
         width: 100%;
-        max-width: 540px;        /* compact, like the check-in modal (no wide letterbox) */
-        height: 560px;
-        max-height: 90vh;
+        max-width: min(94vw, 600px);   /* wider so the ID is bigger / more readable */
+        /* FLEX to the image: the modal is only as tall as the photo + facts need,
+           up to 94vh. A tall page then scrolls inside the body (flex column, below)
+           — no fixed box, no clipping, no collision. */
+        height: auto;
+        max-height: 94vh;
         display: flex;
         flex-direction: column;
         background: #ffffff;
@@ -502,14 +505,15 @@
         overflow: hidden;
         box-shadow: 0 24px 60px rgba(20, 30, 55, 0.28);
       }
-      /* Stacked layout (same on desktop and mobile): the image fills the width
-         and the ID facts sit in a row along the bottom, not a right sidebar. */
+      /* Stacked layout: the image frame hugs the photo's own shape (set per image
+         in JS), the ID facts sit below. Scrolls if a tall page + facts exceed the
+         card. */
       .doc-modal-body {
         flex: 1 1 auto;
         min-height: 0;
-        display: grid;
-        grid-template-columns: 1fr;
-        grid-template-rows: minmax(0, 1fr) auto;  /* image fills, facts auto at bottom */
+        overflow-y: auto;
+        display: flex;         /* simple stack: image, thumbs, facts — scrolls as one */
+        flex-direction: column;
       }
       .doc-modal-left {
         background: #f4f6f9;
@@ -519,32 +523,35 @@
         flex-direction: column;
         gap: 10px;
         min-width: 0;
-        min-height: 0;
+        flex-shrink: 0;   /* never squash the photo panel — the body scrolls instead
+                             (without this a tall image overflowed onto the facts) */
       }
       .doc-modal-right {
         min-width: 0;
-        min-height: 0;
-        overflow: auto;
         padding: 10px 14px;
-        max-height: 34vh;
+        flex-shrink: 0;
       }
       /* Fixed image box: a card-shaped ID and a full-page ID both fit the SAME
          box (object-fit: contain), so the modal never resizes per image. */
       #doc-viewer-stage {
         position: relative;
         flex: 1 1 auto;
-        min-height: 0;
-        background: #11151d;
+        width: 100%;
+        flex: 0 0 auto;
+        background: #e7ebf0;
         border-radius: 10px;
         overflow: hidden;
         display: flex;
         align-items: center;
         justify-content: center;
       }
+      /* Fill the width and keep the photo's own height — no grey side bars for any
+         orientation. The frame (and modal) grow with the image; a tall page scrolls
+         in the body. object-fit:contain is a safety net for odd ratios. */
       #doc-viewer-main-img {
         width: 100%;
-        height: 100%;
-        object-fit: contain;   /* whole photo fits the fixed box, letterboxed */
+        height: auto;
+        object-fit: contain;
         display: block;
         cursor: zoom-in;
         transition: filter 0.2s ease;
@@ -966,6 +973,44 @@
       .booking-indicator-dot.pulse-orange { animation: pulse-orange 1.2s infinite; }
       .booking-indicator-dot.pulse-amber  { animation: pulse-amber  1.2s infinite; }
       .booking-indicator-dot.pulse-red    { animation: pulse-red    0.9s infinite; }
+
+      /* On-card arrival tag: a live countdown ("in 6h 12m") over the guest name,
+         on the room tile, so staff see who's due and how soon without tapping (no
+         hover on tablets). Colour matches the dot's urgency. */
+      .room-arrival-chip {
+        margin: 0.35rem auto 0;
+        max-width: calc(100% - 2px);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 0;
+        padding: 3px 8px;
+        border-radius: 8px;
+        line-height: 1.2;
+        overflow: hidden;
+      }
+      .room-arrival-chip .rac-line {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        font-size: 0.66rem;
+        font-weight: 700;
+        letter-spacing: 0.01em;
+        white-space: nowrap;
+      }
+      .room-arrival-chip .rac-line i { font-size: 0.55rem; opacity: 0.8; }
+      .room-arrival-chip .rac-name {
+        font-size: 0.6rem;
+        font-weight: 600;
+        opacity: 0.72;
+        max-width: 100%;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .room-arrival-chip.arr-upcoming { background: #e8f1fe; color: #1a56c4; }
+      .room-arrival-chip.arr-soon     { background: #fff2db; color: #b45309; }
+      .room-arrival-chip.arr-imminent { background: #fde7e7; color: #c0362c; }
 
       /* ── Housekeeping icons on room card ── */
       .hk-icons-row {
@@ -6885,7 +6930,7 @@
             <div id="doc-viewer-stage">
               <img id="doc-viewer-main-img" alt="ID document" />
               <div id="doc-viewer-loading" style="position:absolute;inset:0;display:none;align-items:center;justify-content:center;pointer-events:none;">
-                <i class="fas fa-spinner fa-spin" style="color:rgba(255,255,255,0.8);font-size:1.6rem;"></i>
+                <i class="fas fa-spinner fa-spin" style="color:rgba(71,85,105,0.8);font-size:1.6rem;"></i>
               </div>
               <button id="doc-viewer-prev" aria-label="Previous photo"
                 style="position:absolute;left:8px;top:50%;transform:translateY(-50%);background:rgba(255,255,255,0.92);border:1px solid #d4dae1;color:#1f2733;width:34px;height:34px;border-radius:50%;cursor:pointer;display:none;align-items:center;justify-content:center;">
@@ -6894,6 +6939,10 @@
               <button id="doc-viewer-next" aria-label="Next photo"
                 style="position:absolute;right:8px;top:50%;transform:translateY(-50%);background:rgba(255,255,255,0.92);border:1px solid #d4dae1;color:#1f2733;width:34px;height:34px;border-radius:50%;cursor:pointer;display:none;align-items:center;justify-content:center;">
                 <i class="fas fa-chevron-right"></i>
+              </button>
+              <button id="doc-viewer-rotate" type="button" aria-label="Rotate photo" title="Rotate (saved for next time)"
+                style="position:absolute;right:8px;top:8px;background:rgba(255,255,255,0.92);border:1px solid #d4dae1;color:#1f2733;width:34px;height:34px;border-radius:50%;cursor:pointer;display:flex;align-items:center;justify-content:center;z-index:6;">
+                <i class="fas fa-redo-alt"></i>
               </button>
             </div>
             <div id="doc-viewer-thumbs"></div>

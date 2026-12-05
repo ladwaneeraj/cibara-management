@@ -221,7 +221,9 @@ def analytics_overview():
         if to_date < from_date:
             from_date = to_date
 
-    cache_key = (from_date.isoformat(), to_date.isoformat())
+    floor = (request.args.get("floor") or "").strip() or None
+    category = (request.args.get("category") or "").strip() or None
+    cache_key = (from_date.isoformat(), to_date.isoformat(), floor or "", category or "")
     fresh = request.args.get("fresh") in ("1", "true", "yes")
     if not fresh:
         cached = _cache_get(cache_key)
@@ -249,6 +251,8 @@ def analytics_overview():
             window_to=cache_key[1],
             now=now,
             category_map={str(num): room_category(num) for num in rooms},
+            floor=floor,
+            category=category,
         )
         logger.info(f"analytics: window={cache_key} built in "
                     f"{(_time.time() - t0) * 1000:.0f}ms")

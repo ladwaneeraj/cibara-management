@@ -1350,10 +1350,11 @@ def _sync_booking_from_bill(bill_id: str, new_balance) -> None:
     """Mirror a bill's balance back onto its linked booking card.
 
     Payments and bill edits land on the bill doc, but the dashboard room card
-    reads the booking doc's own paid_amount / balance (static/booking.js). The
-    booking is tied to its bill by stay_id == bill_id, so without this a settled
-    bill still shows "Partially Paid" on the card. No-op for walk-ins (no
-    booking doc) and never raises.
+    and the Bookings "Checked In" list read the booking doc's own paid_amount /
+    balance (static/booking.js). The booking is tied to its bill by
+    stay_id == bill_id, so without this a settled bill still shows "Unpaid" /
+    "Partially Paid". Status is deliberately NOT changed — the Bookings UI keeps
+    these on the checked_in list. No-op for walk-ins (no booking) and never raises.
     """
     try:
         bal = max(0, int(new_balance or 0))

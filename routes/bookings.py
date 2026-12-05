@@ -82,6 +82,57 @@ def get_bookings():
         logger.error(f"Error getting bookings: {str(e)}")
         return jsonify(success=False, message=f"Error getting bookings: {str(e)}")
 
+
+@bookings_bp.route("/get_abandoned_bookings", methods=["GET"])
+def get_abandoned_bookings():
+    """Website booking leads — guests who entered their details on the site but
+    haven't paid yet. Surfaced so staff can call / WhatsApp and recover them.
+
+    Covers both web-hold states: ``pending_payment`` (details entered, payment
+    in progress — a fresh lead) and ``expired`` (the hold lapsed unpaid). One
+    row per phone (latest attempt), last 30 days, skipping leads already
+    recovered (that phone later has a live booking) or whose wanted check-in has
+    passed. Contacted leads are kept (flagged) as a record. Read-only; no
+    money/tax data is written. Login-gated like /get_bookings.
+    """
+    try:
+        today = datetime.now(IST).strftime("%Y-%m-%d")
+        cutoff = (datetime.now(IST) - timedelta(days=30)).strftime("%Y-%m-%d")
+        leads = {}            # mobile -> latest expired web attempt
+        recovered = set()     # phones that later completed/confirmed a booking
+        for d in bookings_ref.stream():
+            b = d.to_dict() or {}
+            status = (b.get("status") or "").strip().lower()
+            mobile = str(b.get("guest_mobile") or "").strip()
+            if not mobile:
+                continue
+            if status in ("confirmed", "checked_in", "checked_out"):
+                recovered.add(mobile)
+                continue
+            if status not in ("expired", "pending_payment") or b.get("booking_source") != "web":
+                continue
+            created = str(b.get("created_at") or b.get("booking_date") or "")[:10]
+            if created and created < cutoff:
+                continue
+            if str(b.get("check_in_date") or "") < today:
+                continue  # wanted stay already passed — cold lead
+            prev = leads.get(mobile)
+            if not prev or str(b.get("created_at") or "") > str(prev.get("created_at") or ""):
+                b["booking_id"] = d.id
+                leads[mobile] = b
+
+        fields = ("booking_id", "guest_name", "guest_mobile", "guest_email", "room",
+                  "check_in_date", "check_out_date", "check_in_time", "total_amount",
+                  "guest_count", "is_ac", "created_at", "followup_contacted_at", "status")
+        out = [{k: b.get(k) for k in fields}
+               for m, b in leads.items() if m not in recovered]
+        out.sort(key=lambda b: str(b.get("created_at") or ""), reverse=True)
+        return jsonify(success=True, leads=out)
+    except Exception as e:
+        logger.error(f"get_abandoned_bookings failed: {e}")
+        return jsonify(success=False, message=str(e)), 500
+
+
 @bookings_bp.route("/mark_booking_contacted", methods=["POST"])
 def mark_booking_contacted():
     """Persist a 'we sent the guest their X' flag on the booking so the card's
@@ -93,10 +144,13 @@ def mark_booking_contacted():
         data = request.get_json(silent=True) or {}
         bid = str(data.get("booking_id") or "").strip()
         field = {"review": "review_sent_at",
-                 "confirm": "confirm_sent_at"}.get(str(data.get("kind") or "").strip())
+                 "confirm": "confirm_sent_at",
+                 "followup": "followup_contacted_at"}.get(str(data.get("kind") or "").strip())
         if not bid or not field:
             return jsonify(success=False, message="booking_id and a valid kind are required"), 400
-        bookings_ref.document(bid).set({field: datetime.now(IST).isoformat()}, merge=True)
+        # undo:true clears the flag (e.g. a follow-up marked contacted by mistake).
+        value = firestore.DELETE_FIELD if data.get("undo") else datetime.now(IST).isoformat()
+        bookings_ref.document(bid).set({field: value}, merge=True)
         return jsonify(success=True)
     except Exception as e:
         logger.error(f"mark_booking_contacted failed: {e}")
@@ -542,7 +596,9 @@ def create_multi_booking():
         conflicting = set()
         for booking_doc in bookings_stream:
             b = booking_doc.to_dict()
-            if b.get("status") in ("cancelled", "checked_in"):
+            # Match /check_availability: expired holds don't block; a live
+            # pending_payment hold still does.
+            if b.get("status") in ("cancelled", "checked_in", "expired"):
                 continue
             if b.get("room") not in seen_rooms:
                 continue
@@ -682,6 +738,16 @@ def create_multi_booking():
             wa_sent = send_whatsapp_message(phone_number, group_message)
             if not wa_sent:
                 logger.warning(f"create_multi_booking: WhatsApp group confirmation send returned falsy for group {group_booking_id}")
+            else:
+                # Mark every room in the group as confirmation-sent so their cards
+                # show "Confirmation sent" (the message was already delivered at
+                # creation; single bookings record this client-side instead).
+                stamp = datetime.now(IST).isoformat()
+                stamp_batch = db.batch()
+                for _bid in created_ids:
+                    stamp_batch.set(bookings_ref.document(_bid),
+                                    {"confirm_sent_at": stamp}, merge=True)
+                stamp_batch.commit()
         except Exception as _wa_e:
             logger.warning(f"create_multi_booking: WhatsApp group confirmation failed for group {group_booking_id}: {_wa_e}")
 
@@ -1414,7 +1480,9 @@ def check_availability():
         for booking_doc in bookings_stream:
             booking = booking_doc.to_dict()
 
-            if booking.get("status") in ["cancelled", "checked_in"]:
+            # expired = abandoned web hold (lapsed, never paid) → room is free.
+            # pending_payment is a LIVE hold (guest paying now) → still blocks.
+            if booking.get("status") in ["cancelled", "checked_in", "expired"]:
                 continue
 
             booking_check_in  = datetime.strptime(booking["check_in_date"],  "%Y-%m-%d")

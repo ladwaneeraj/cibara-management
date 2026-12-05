@@ -18,6 +18,7 @@ from services.register_analytics_service import (
     compute_guest_segments,
     compute_los_leadtime,
     compute_busy_hours,
+    compute_checkout_hours,
     compute_outstanding,
     compute_overview,
     compute_period_comparison,
@@ -145,6 +146,66 @@ def test_busy_hours_counts_checkins_by_hour():
     by_hour = {r["hour"]: r["checkins"] for r in rows}
     assert by_hour[14] == 2 and by_hour[9] == 1 and by_hour[23] == 1
     assert sum(r["checkins"] for r in rows) == 4
+
+
+def test_checkout_hours_counts_checkouts_by_hour():
+    stays = [
+        {"checkout_time": "2026-10-16 11:30"},
+        {"checkout_time": "2026-10-17T11:05:00"},
+        {"checkout_time": "2026-10-18 09:00"},
+        {"checkout_time": None},        # in-house — skipped
+        {"checkout_time": "bad"},       # skipped
+    ]
+    rows = compute_checkout_hours(stays)
+    assert len(rows) == 24 and rows[0] == {"hour": 0, "checkouts": 0}
+    by_hour = {r["hour"]: r["checkouts"] for r in rows}
+    assert by_hour[11] == 2 and by_hour[9] == 1
+    assert sum(r["checkouts"] for r in rows) == 3
+
+
+def test_analytics_overview_floor_and_category_scope_whole_payload():
+    now = datetime(2026, 10, 20, 12, 0)
+    rooms = {
+        "5":   {"status": "vacant"},                    # 1st floor, single-non-attach
+        "223": {"status": "vacant"},                    # 2nd floor, deluxe
+        "207": {"status": "vacant"},                    # 2nd floor, regular
+    }
+    bills = [
+        {"id": "b1", "status": "completed", "room": "5",
+         "checkin_time": "2026-10-16 10:00", "checkout_time": "2026-10-17 10:00",
+         "room_charges_total": 1000, "total_amount": 1000},
+        {"id": "b2", "status": "completed", "room": "223",
+         "checkin_time": "2026-10-16 10:00", "checkout_time": "2026-10-17 10:00",
+         "room_charges_total": 3000, "total_amount": 3000},
+    ]
+    payments = [
+        {"room": "5",   "method": "cash",   "type": "payment", "amount": 1000, "date": "2026-10-16"},
+        {"room": "223", "method": "online", "type": "payment", "amount": 3000, "date": "2026-10-16"},
+    ]
+    category_map = {"5": "single-non-attach", "223": "deluxe", "207": "regular"}
+    kw = dict(bookings=[], commission_expenses=[], snapshots=[], room_count=3,
+              window_from="2026-10-16", window_to="2026-10-20", now=now,
+              category_map=category_map)
+
+    # Second floor only → cash (1st-floor room 5) drops, online stays.
+    second = compute_analytics_overview(rooms=rooms, bills=bills, payments=payments,
+                                        floor="2", **kw)
+    assert second["overview"]["collections"]["cash"] == 0
+    assert second["overview"]["collections"]["online"] == 3000
+
+    # Category filter is independent of floor and selects one room.
+    deluxe = compute_analytics_overview(rooms=rooms, bills=bills, payments=payments,
+                                        category="deluxe", **kw)
+    assert deluxe["overview"]["collections"]["online"] == 3000
+    assert deluxe["overview"]["collections"]["cash"] == 0
+
+    # No filter → both rooms' money is present (unchanged behaviour).
+    allf = compute_analytics_overview(rooms=rooms, bills=bills, payments=payments, **kw)
+    assert allf["overview"]["collections"]["cash"] == 1000
+    assert allf["overview"]["collections"]["online"] == 3000
+    # room_count is scoped, so the occupancy denominator shrinks with a filter.
+    assert second["overview"]["occupancy"]["available_room_nights"] < \
+        allf["overview"]["occupancy"]["available_room_nights"]
 
 
 def test_completed_bills_and_in_house_are_unioned_with_channel():

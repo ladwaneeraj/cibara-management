@@ -759,6 +759,28 @@ def compute_busy_hours(in_window_stays: list) -> list:
     return [{"hour": h, "checkins": buckets[h]} for h in range(24)]
 
 
+def compute_checkout_hours(out_window_stays: list) -> list:
+    """
+    Check-outs by hour of day (0–23) for stays that checked out inside the
+    window — the desk's busiest departure times. Same fixed 24-bucket shape as
+    compute_busy_hours; an unparseable checkout time is skipped.
+    """
+    buckets = [0] * 24
+    for s in (out_window_stays or []):
+        raw = str(s.get("checkout_time") or "")
+        part = raw.replace("T", " ").split(" ")
+        if len(part) < 2:
+            continue
+        hm = part[1].split(":")
+        try:
+            hour = int(hm[0])
+        except (ValueError, IndexError):
+            continue
+        if 0 <= hour <= 23:
+            buckets[hour] += 1
+    return [{"hour": h, "checkouts": buckets[h]} for h in range(24)]
+
+
 # ── outstanding (money still owed — NOT revenue) ─────────────────────────
 
 def compute_outstanding(rooms: dict, bills: list, window_from: str,
@@ -1045,14 +1067,44 @@ def compute_findings(overview: dict, channel_mix: dict, pace: dict, *,
     return out
 
 
+def _room_floor(num) -> int:
+    """First floor = rooms 1–99 (1–27 in use), second floor = 100+ (200–228).
+    0 = unknown/unparseable. Mirrors config.py's first/second-floor ranges."""
+    try:
+        return 2 if int(str(num)) >= 100 else 1
+    except (ValueError, TypeError):
+        return 0
+
+
 def compute_analytics_overview(*, rooms: dict, bills: list, payments: list, bookings: list,
                                commission_expenses: list, snapshots: list, room_count: int,
                                window_from: str, window_to: str, now: datetime,
-                               category_map: dict | None = None) -> dict:
+                               category_map: dict | None = None,
+                               floor: str | None = None, category: str | None = None) -> dict:
     """
     The whole /analytics/overview payload from already-fetched, projected rows.
     Returns aggregates and chart series only — never the raw rows.
+
+    `floor` ("1"/"2") and `category` (a room_category slug) scope the WHOLE
+    payload to a subset of rooms: rooms, bills and payments are filtered to the
+    matching rooms and room_count is recomputed, so every downstream KPI
+    (occupancy, ADR, RevPAR, collections, …) is naturally per-floor/category.
+    Property-wide commission expenses carry no room, so they are dropped while a
+    filter is active (each filtered stay's own ota_commission still counts).
     """
+    floor = (str(floor).strip() or None) if floor else None
+    category = (str(category).strip() or None) if category else None
+    if floor or category:
+        cmap = category_map or {}
+        allowed = {str(num) for num in (rooms or {})
+                   if (not floor or str(_room_floor(num)) == floor)
+                   and (not category or cmap.get(str(num)) == category)}
+        rooms = {k: v for k, v in (rooms or {}).items() if str(k) in allowed}
+        bills = [b for b in (bills or []) if str((b or {}).get("room")) in allowed]
+        payments = [p for p in (payments or []) if str((p or {}).get("room")) in allowed]
+        commission_expenses = []
+        room_count = len(rooms)
+
     today = now.date()
     wf = _to_date(window_from) or today
     wt = min(_to_date(window_to) or today, today)
@@ -1096,6 +1148,10 @@ def compute_analytics_overview(*, rooms: dict, bills: list, payments: list, book
     revenue_mix = compute_revenue_mix(in_window_stays)
     room_category_revenue = compute_room_category_revenue(in_window_stays, category_map)
     busy_hours = compute_busy_hours(in_window_stays)
+    out_window_stays = [s for s in stays
+                        if s.get("checkout_time")
+                        and wf <= (_to_date(s.get("checkout_time")) or date.max) <= wt]
+    checkout_hours = compute_checkout_hours(out_window_stays)
     outstanding = compute_outstanding(rooms, bills, wf_s, wt_s)
     cancellations = compute_cancellations(bills, wf_s, wt_s)
 
@@ -1112,6 +1168,7 @@ def compute_analytics_overview(*, rooms: dict, bills: list, payments: list, book
         "revenue_mix": revenue_mix,
         "room_category_revenue": room_category_revenue,
         "busy_hours": busy_hours,
+        "checkout_hours": checkout_hours,
         "outstanding": outstanding,
         "cancellations": cancellations,
         "findings": compute_findings(overview, channel_mix, pace, seasonality=seasonality,

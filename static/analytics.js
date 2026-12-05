@@ -46,6 +46,37 @@ function setupChartDefaults() {
   Chart.defaults.maintainAspectRatio = false;
   Chart.defaults.plugins.tooltip.animation = false;
   Chart.defaults.plugins.tooltip.animationDuration = 0;
+
+  // Draw each bar's value above it, for easier reading. Scoped to the
+  // Analytics screen (charts under #reports-tab) and vertical bar charts only,
+  // so other screens' charts are untouched. Registered once.
+  if (!Chart.registry.plugins.get("anBarValueLabels")) {
+    Chart.register({
+      id: "anBarValueLabels",
+      afterDatasetsDraw(chart) {
+        if (chart.config.type !== "bar" || chart.options.indexAxis === "y") return;
+        const cv = chart.canvas;
+        if (!cv || !cv.closest || !cv.closest("#reports-tab")) return;
+        const ctx = chart.ctx;
+        ctx.save();
+        ctx.font = "600 10px -apple-system,Segoe UI,sans-serif";
+        ctx.fillStyle = "#334155";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "bottom";
+        chart.data.datasets.forEach((ds, di) => {
+          const meta = chart.getDatasetMeta(di);
+          if (meta.hidden) return;
+          meta.data.forEach((el, i) => {
+            const v = ds.data[i];
+            if (v == null || v === 0) return;
+            ctx.fillText(typeof v === "number" ? Math.round(v).toLocaleString("en-IN") : v,
+                         el.x, el.y - 2);
+          });
+        });
+        ctx.restore();
+      },
+    });
+  }
 }
 
 // Initialize analytics components
@@ -388,13 +419,20 @@ function generateGuestAgeChart(agg) {
       scales: {
         y: { beginAtZero: true, ticks: { precision: 0 } },
       },
-      onHover: (evt, elements, chart) => {
-        chart.canvas.style.cursor = elements.length ? "pointer" : "default";
+      // Resolve the bar by column (x only), not by hitting the drawn rect, so a
+      // short bar (e.g. <18 = 1 guest) is clickable anywhere up its full column.
+      onHover: (evt, _elements, chart) => {
+        const hit = chart.getElementsAtEventForMode(evt, "index", { intersect: false }, false);
+        chart.canvas.style.cursor =
+          hit.length && (bucketGuests[labels[hit[0].index]] || []).length ? "pointer" : "default";
       },
-      onClick: (evt, elements) => {
-        if (!elements.length) return;
-        const label = labels[elements[0].index];
-        _openAgeBucketPopover(label, bucketGuests[label] || [], evt.native);
+      onClick: (evt, _elements, chart) => {
+        const hit = chart.getElementsAtEventForMode(evt, "index", { intersect: false }, false);
+        if (!hit.length) return;
+        const label = labels[hit[0].index];
+        const list = bucketGuests[label] || [];
+        if (!list.length) return;   // empty bucket — nothing to drill into
+        _openAgeBucketPopover(label, list, evt.native);
       },
     },
   });
@@ -508,16 +546,16 @@ function updateSummaryCards(data) {
 
   grid.innerHTML =
     heroTile("#16a34a","fas fa-indian-rupee-sign","Collected Revenue", fmt(collected),
-      `<span><b>${fmt(cash)}</b> cash</span><span><b>${fmt(upi)}</b> UPI</span>`) +
+      `<span><b>${fmt(cash)}</b> cash</span><span><b>${fmt(upi)}</b> UPI</span>`, "hero-collected") +
 
     heroTile("#f59e0b","fas fa-hourglass-half","Outstanding", "…", "register — loading", "hero-outstanding") +
 
     heroTile("#ef4444","fas fa-receipt","Expenses", fmt(exp),
-      `<span><b>${fmt(txnExp)}</b> daily</span><span><b>${fmt(repExp)}</b> report</span>`) +
+      `<span><b>${fmt(txnExp)}</b> daily</span><span><b>${fmt(repExp)}</b> report</span>`, "hero-expenses") +
 
     heroTile(netPos ? "#2563eb" : "#dc2626","fas fa-chart-line","Net (after refunds)",
       `<span style="color:${netPos ? "#15803d" : "#dc2626"}">${fmt(net)}</span>`,
-      `<span>−${fmt(ref)} refunds</span>`) +
+      `<span>−${fmt(ref)} refunds</span>`, "hero-net") +
 
     heroTile("#2563eb","fas fa-bed","Occupancy", "…", "register — loading", "hero-occ") +
     heroTile("#166534","fas fa-rupee-sign","ADR", "…", "per occupied night", "hero-adr") +
@@ -528,15 +566,39 @@ function updateSummaryCards(data) {
   generateInsightsSection(data, days);
 }
 
+// Current Floor/Category scope from the filter bar ("" = all).
+function _analyticsRoomFilter() {
+  return {
+    floor: (document.getElementById("analytics-floor-filter") || {}).value || "",
+    category: (document.getElementById("analytics-category-filter") || {}).value || "",
+  };
+}
+
 // Fill the register hero tiles once /analytics/overview is available.
 function patchRegisterTiles(data) {
   const fmt = (n) => "₹" + Math.round(n || 0).toLocaleString("en-IN");
   const set = (id, val, meta) => {
     const v = document.getElementById(id);
     const m = document.getElementById(id + "-meta");
-    if (v) v.innerHTML = val;
+    if (v && val != null) v.innerHTML = val;
     if (m && meta != null) m.innerHTML = meta;
   };
+
+  // Whole-page scope: when a Floor/Category filter is active, the money tiles
+  // (built from the property-wide /reports payload) are replaced with the
+  // filtered register collections from /analytics/overview. Expenses have no
+  // room, so that tile stays property-wide and is flagged "all rooms".
+  const scoped = _analyticsRoomFilter();
+  if (scoped.floor || scoped.category) {
+    const col = (data.overview && data.overview.collections) || {};
+    const net = (col.cash || 0) + (col.online || 0) - (col.refunds || 0);
+    const netPos = net >= 0;
+    set("hero-collected", fmt((col.cash || 0) + (col.online || 0)),
+        `<span><b>${fmt(col.cash)}</b> cash</span><span><b>${fmt(col.online)}</b> UPI</span>`);
+    set("hero-net", `<span style="color:${netPos ? "#15803d" : "#dc2626"}">${fmt(net)}</span>`,
+        `<span>−${fmt(col.refunds)} refunds</span>`);
+    set("hero-expenses", null, `<span>all rooms (not split by floor)</span>`);
+  }
   const occ  = (data.overview && data.overview.occupancy) || {};
   const out  = data.outstanding || {};
   const g    = data.guests || {};
@@ -685,10 +747,13 @@ async function loadBusinessAnalytics(startDate, endDate) {
     clamped = true;
   }
 
+  const scope = _analyticsRoomFilter();
   let data = null;
   try {
     const resp = await apiFetch(
-      `/analytics/overview?from=${encodeURIComponent(from)}&to=${encodeURIComponent(endDate)}`,
+      `/analytics/overview?from=${encodeURIComponent(from)}&to=${encodeURIComponent(endDate)}` +
+      (scope.floor ? `&floor=${encodeURIComponent(scope.floor)}` : "") +
+      (scope.category ? `&category=${encodeURIComponent(scope.category)}` : ""),
       { method: "GET" });
     if (resp.ok) {
       const d = await resp.json();
@@ -720,6 +785,8 @@ async function loadBusinessAnalytics(startDate, endDate) {
   renderRoomCategoryRevenue(data.room_category_revenue);
   renderRoomPopularity(data.room_category_revenue);
   renderBusyHours(data.busy_hours);
+  renderCheckoutHours(data.checkout_hours);
+  loadNewGuestsTrend();
   renderChannelMix(data.channel_mix);
   renderGuestMix(data.guests);
   renderForwardPace(data.pace);
@@ -1628,6 +1695,88 @@ function renderBusyHours(hours) {
   });
 }
 
+// ── Busy Check-out Times — check-outs by hour of day ─────────────────────────
+// Same shape as renderBusyHours but keyed on checkout_time (data.checkout_hours).
+function renderCheckoutHours(hours) {
+  const canvas = document.getElementById("checkout-hours-chart");
+  if (!canvas) return;
+  if (canvas.chart) { canvas.chart.destroy(); canvas.chart = null; }
+
+  const rows = hours || [];
+  const total = rows.reduce((a, r) => a + (r.checkouts || 0), 0);
+  if (total === 0) { showChartEmpty(canvas, "No check-outs in this period"); return; }
+
+  const peak = Math.max(...rows.map((r) => r.checkouts || 0));
+  const labels = rows.map((r) => {
+    const h = r.hour;
+    const ap = h < 12 ? "am" : "pm";
+    const h12 = h % 12 === 0 ? 12 : h % 12;
+    return `${h12}${ap}`;
+  });
+  const bg = rows.map((r) => (r.checkouts === peak ? "#d97706" : "rgba(245,158,11,0.5)"));
+
+  canvas.chart = new Chart(canvas.getContext("2d"), {
+    type: "bar",
+    data: { labels, datasets: [{ label: "Check-outs", data: rows.map((r) => r.checkouts || 0), backgroundColor: bg }] },
+    options: {
+      responsive: true, maintainAspectRatio: false, animation: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: {
+          title: (its) => `${labels[its[0].dataIndex]} – ${labels[(its[0].dataIndex + 1) % 24]}`,
+          label: (c) => ` ${c.raw} check-out${c.raw === 1 ? "" : "s"}`,
+        } },
+      },
+      scales: { y: { beginAtZero: true, ticks: { precision: 0 } } },
+    },
+  });
+}
+
+// ── New Guests — last 12 months (acquisition trend) ──────────────────────────
+// Fed by /customer_insights (acquisition_trend: [{month:"YYYY-MM", count}]).
+// Independent of the date filter (always the trailing 12 months), mirroring the
+// Customer Records insights card.
+function renderNewGuestsTrend(trend) {
+  const canvas = document.getElementById("new-guests-trend-chart");
+  if (!canvas) return;
+  if (canvas.chart) { canvas.chart.destroy(); canvas.chart = null; }
+
+  const rows = trend || [];
+  const total = rows.reduce((a, r) => a + (r.count || 0), 0);
+  if (!rows.length || total === 0) { showChartEmpty(canvas, "No guest records yet"); return; }
+
+  const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+  const labels = rows.map((r) => {
+    const m = parseInt(String(r.month).split("-")[1], 10);
+    return MONTHS[(m - 1 + 12) % 12] || r.month;
+  });
+
+  canvas.chart = new Chart(canvas.getContext("2d"), {
+    type: "bar",
+    data: { labels, datasets: [{ label: "New guests", data: rows.map((r) => r.count || 0),
+      backgroundColor: "#3b82f6", borderRadius: 4 }] },
+    options: {
+      responsive: true, maintainAspectRatio: false, animation: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { label: (c) => ` ${c.raw} new guest${c.raw === 1 ? "" : "s"}` } },
+      },
+      scales: { y: { beginAtZero: true, ticks: { precision: 0 } } },
+    },
+  });
+}
+
+// One cached /customer_insights call for the acquisition trend. Best-effort:
+// a permission/data failure just leaves the card's empty-state.
+async function loadNewGuestsTrend() {
+  try {
+    const resp = await apiFetch("/customer_insights", { method: "GET" });
+    if (!resp.ok) return;
+    const d = await resp.json();
+    if (d && d.success) renderNewGuestsTrend(d.acquisition_trend);
+  } catch (e) { /* best-effort — leave empty-state */ }
+}
+
 // ── Expense Trend Chart (bar + cumulative line) ───────────────────────────────
 function generateExpenseTrendChart(data) {
   const canvas = document.getElementById("expense-trend-chart");
@@ -1814,7 +1963,10 @@ function initializeAnalyticsView() {
         </div>
         ${chartCard("los-chart","#f59e0b","fas fa-moon","Length of Stay", 260)}
       </div>
-      ${chartCard("busy-hours-chart","#0ea5e9","fas fa-clock","Busy Check-in Times — by hour of day", 280)}
+      <div class="chart-row chart-row-2">
+        ${chartCard("busy-hours-chart","#0ea5e9","fas fa-clock","Busy Check-in Times — by hour of day", 280)}
+        ${chartCard("checkout-hours-chart","#f59e0b","fas fa-door-open","Busy Check-out Times — by hour of day", 280)}
+      </div>
 
       ${section("fas fa-layer-group", "Revenue mix", "room revenue & popularity by category · channels · add-ons")}
       <div class="chart-row chart-row-2">
@@ -1827,6 +1979,7 @@ function initializeAnalyticsView() {
       </div>
       <div class="chart-row chart-row-2">
         ${chartCard("guest-mix-chart","#16a34a","fas fa-user-check","New vs Returning Guests", 280)}
+        ${chartCard("new-guests-trend-chart","#3b82f6","fas fa-chart-column","New Guests — last 12 months", 280)}
       </div>
 
       ${section("fas fa-user-group", "Guests", "top spenders · cancellations")}

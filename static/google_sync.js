@@ -558,13 +558,16 @@ try { if ("Notification" in window && Notification.permission === "default") Not
 function _desktopNotifyBooking(b) {
   try {
     if (!("Notification" in window) || Notification.permission !== "granted") return;
-    const bits = [];
+    const bits = [b.guest_name || "Guest"];
     if (b.room) bits.push("Room " + b.room);
-    if (b.check_in_date) bits.push("Check-in " + b.check_in_date);
     if (b.total_amount != null) bits.push("₹" + b.total_amount);
     if ((b.booking_source || "") === "web") bits.push("paid online");
-    const n = new Notification("🏨 New booking — " + (b.guest_name || "Guest"),
-      { body: bits.join(" · "), tag: "cibara-booking-" + (b.booking_id || b.room || Date.now()) });
+    const n = new Notification("🎉 New booking", {
+      body: bits.join("  ·  "),
+      icon: "/static/icons/icon-192.png",
+      badge: "/static/icons/favicon-32.png",
+      tag: "cibara-booking-" + (b.booking_id || b.room || Date.now()),
+    });
     n.onclick = function () { try { window.focus(); } catch (_) {} n.close(); };
   } catch (_) { /* notifications are best-effort */ }
 }

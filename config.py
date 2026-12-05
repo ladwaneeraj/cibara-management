@@ -96,39 +96,22 @@ def room_category(room_number):
 AC_SURCHARGE = 600
 
 
-def room_base_price(room_number, guest_count=1):
+def room_base_price(room_number, guest_count=1, when=None):
     """Standard per-night rate (non-AC base) for a room + guest count.
 
-    Mirrors static/script.js roomPricing.calculatePrice(). Returns an int.
-    The AC surcharge is NOT included — callers add AC_SURCHARGE when the
-    stay is premium with the AC toggle on.
-    """
-    key = str(room_number)
-    try:
-        guests = int(guest_count or 1)
-    except (TypeError, ValueError):
-        guests = 1
-    if guests < 1:
-        guests = 1
-    cat = room_category(key)
+    Owner-editable + date-aware: delegates to services.pricing_service, which
+    reads base rates from ``settings/room_pricing`` and applies any festival /
+    seasonal override active on ``when`` (default: today, IST). Seeded to the
+    legacy hardcoded values, so with no edits the result is identical (parity
+    test: tests/test_pricing_service.py). A store read failure falls back to
+    those same defaults, so a Firestore outage never breaks a bill.
 
-    if cat == "single-non-attach":
-        return 250
-    if cat == "double-non-attach":
-        return 350 if guests == 1 else 500
-    if cat == "premium":
-        return 1200 + max(0, guests - 2) * 300
-    if cat == "regular":
-        # 220–222 are priced differently from the rest of Regular.
-        if key in ("220", "221", "222"):
-            return 700 + max(0, guests - 1) * 300
-        return 450 if guests == 1 else 700 + max(0, guests - 2) * 300
-    if cat == "deluxe":
-        return 900 + max(0, guests - 2) * 300
-    if cat == "single-attach":
-        return 450 if guests == 1 else 700
-    # party-hall / other — same fallback as the JS helper.
-    return 500
+    The AC surcharge is NOT included — callers add AC_SURCHARGE when the stay
+    is premium with the AC toggle on. Imported lazily to avoid a circular
+    import (pricing_service imports config).
+    """
+    from services import pricing_service
+    return pricing_service.price_for(room_number, guest_count, when=when)
 
 # Global cache for frequently accessed data
 _cache = {}

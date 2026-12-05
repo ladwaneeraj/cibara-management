@@ -676,7 +676,14 @@
       const opt = select.querySelector('option[value="' + CSS.escape(room) + '"]');
       if (opt) {
         select.value = room;
+        select.dispatchEvent(new Event("input", { bubbles: true }));
         select.dispatchEvent(new Event("change", { bubbles: true }));
+        // The select is wrapped by CibaraSelect (searchable dropdown); a
+        // programmatic value change must be pushed to its visible label too.
+        if (window.CibaraSelect && window.CibaraSelect.refresh) {
+          window.CibaraSelect.refresh(select);
+        }
+        if (typeof updateBookingPriceCalc === "function") updateBookingPriceCalc();
         obs.disconnect();
       } else if (Date.now() > stopAt) {
         obs.disconnect();

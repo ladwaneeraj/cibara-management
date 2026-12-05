@@ -1998,6 +1998,28 @@
                 <i class="fas fa-search"></i> Generate
               </button>
             </div>
+            <!-- Floor / room-category scope. Filters the whole Analytics view
+                 (occupancy, ADR, RevPAR, collected revenue, charts) to the
+                 matching rooms; onchange re-runs the report. -->
+            <div class="analytics-date-row" id="analytics-room-scope">
+              <label class="analytics-date-lbl" for="analytics-floor-filter">Floor</label>
+              <select id="analytics-floor-filter" class="analytics-date-inp" onchange="generateReport()">
+                <option value="">All floors</option>
+                <option value="1">First floor</option>
+                <option value="2">Second floor</option>
+              </select>
+              <label class="analytics-date-lbl" for="analytics-category-filter">Category</label>
+              <select id="analytics-category-filter" class="analytics-date-inp" onchange="generateReport()">
+                <option value="">All categories</option>
+                <option value="single-non-attach">Single Non-Attach</option>
+                <option value="double-non-attach">Double Non-Attach</option>
+                <option value="single-attach">Single Attach</option>
+                <option value="premium">Premium</option>
+                <option value="regular">Regular</option>
+                <option value="deluxe">Deluxe</option>
+                <option value="party-hall">Party Hall</option>
+              </select>
+            </div>
           </div>
 
           <!-- Analytics/Reports Selector -->
@@ -2215,15 +2237,16 @@
             <button class="booking-filter-btn active" data-filter="upcoming">
               Upcoming
             </button>
-            <button class="booking-filter-btn" data-filter="today">
-              Today
-            </button>
-            <button class="booking-filter-btn" data-filter="all">All</button>
             <button class="booking-filter-btn" data-filter="completed">
-              Checked In
+              Checkout
             </button>
             <button class="booking-filter-btn" data-filter="cancelled">
               Cancelled
+            </button>
+            <button class="booking-filter-btn" data-filter="all">All</button>
+            <button class="booking-filter-btn bk-followups-btn" data-filter="followups"
+                    title="Guests who started an online booking but didn't pay — call them to recover it">
+              <i class="fas fa-phone-volume" aria-hidden="true"></i> Follow-ups<span id="bk-followups-count" class="bk-followups-count" hidden>0</span>
             </button>
           </div>
 
@@ -3171,6 +3194,24 @@
                 <span class="set-text">
                   <span class="set-title">Invoice &amp; payments</span>
                   <span class="set-sub">Logo, signature, UPI QR, terms</span>
+                </span>
+                <i class="fas fa-chevron-right set-chev"></i>
+              </div>
+
+              <!-- Room pricing (base rates + seasonal overrides) — static/pricing-settings.js -->
+              <div
+                id="settings-pricing-card"
+                class="set-row set-row--link"
+                data-perm="settings.update"
+                role="button"
+                tabindex="0"
+                onclick="closeSettingsModal(); window.CibaraPricingSettings && window.CibaraPricingSettings.open();"
+                onkeydown="if (event.key === 'Enter') this.click();"
+              >
+                <span class="set-ico set-ico--emerald"><i class="fas fa-tags"></i></span>
+                <span class="set-text">
+                  <span class="set-title">Room pricing</span>
+                  <span class="set-sub">Base rates &amp; festival / seasonal overrides</span>
                 </span>
                 <i class="fas fa-chevron-right set-chev"></i>
               </div>
@@ -6772,6 +6813,7 @@
     <script defer src="{{ asset_url('manual-bill.js') }}"></script>
     <script defer src="{{ asset_url('bills.js') }}"></script>
     <script defer src="{{ asset_url('invoice-settings.js') }}"></script>
+    <script defer src="{{ asset_url('pricing-settings.js') }}"></script>
     <!-- optimistic.js MUST load before script.js: it defines window.optimisticWrite
          and window.cibaraWrites used by the check-in / payment / service handlers. -->
     <script defer src="{{ asset_url('optimistic.js') }}"></script>

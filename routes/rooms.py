@@ -38,7 +38,7 @@ from services import room_photos
 from services import guest_portal
 from services import blocks_service
 from services.request_guard import guard_duplicate_submit
-from routes.billing import auto_generate_bill_pdf
+from routes.billing import auto_generate_bill_pdf, _sync_booking_from_bill
 
 rooms_bp = Blueprint('rooms', __name__)
 
@@ -1196,6 +1196,15 @@ def checkout():
             )
 
             invalidate_rooms_and_totals()
+
+            # #4: mirror the finalized bill onto the linked booking card so a
+            # paid guest stops showing "Unpaid"/Paid ₹0 on the Bookings list.
+            # Remaining = the settle-later amount (0 when paid in full or
+            # refunded). Status is left as-is (the UI keeps it on checked_in).
+            # No-op for walk-ins.
+            _booking_remaining = balance if (balance > 0 and settle_later) else 0
+            _sync_booking_from_bill(bill_id, _booking_remaining)
+
             # The guest's phone: the rules already refuse it now that the
             # room is no longer occupied by this stay; stamping the session
             # closed makes the phone show "stay ended" immediately.

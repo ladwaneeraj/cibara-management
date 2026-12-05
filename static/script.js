@@ -7385,8 +7385,34 @@ document.addEventListener("DOMContentLoaded", function () {
     });
   }
 
-  // Refresh button — behaves exactly like the browser's own refresh (F5):
-  // full page reload. This re-fetches index.html, every script (asset_url's
+  // Re-pull data for the view currently on screen, in place (no page reload).
+  // Analytics/Reports is gated (not a nav-item), so detect it by visibility;
+  // otherwise dispatch by the active bottom-nav tab. fetchData() refreshes the
+  // shared room/stat/today-logs core that most tabs read.
+  window.refreshCurrentView = function () {
+    const reportsTab = document.getElementById("reports-tab");
+    if (reportsTab && !reportsTab.classList.contains("hidden")) {
+      if (typeof generateEnhancedReport === "function") generateEnhancedReport();
+      return;
+    }
+    const active = document.querySelector(".nav-item.active");
+    const tab = active ? active.dataset.tab : "rooms";
+    if (typeof fetchData === "function") fetchData();
+    switch (tab) {
+      case "transactions":
+        if (typeof window.refreshTransactionsView === "function") window.refreshTransactionsView();
+        break;
+      case "register": { const b = document.getElementById("reg-refresh-btn"); if (b) b.click(); break; }
+      case "bills":     { const b = document.getElementById("bl-refresh-btn");  if (b) b.click(); break; }
+      case "bookings":  if (typeof fetchBookings === "function") fetchBookings(); break;
+      case "laundry":   if (typeof openLaundryModal === "function") openLaundryModal(); break;
+      case "staff":     if (typeof openStaffModal === "function") openStaffModal(); break;
+      // rooms: fetchData() above already repainted the grid.
+    }
+  };
+
+  // Refresh button — refreshes the current view in place (see refreshCurrentView).
+  // Previously a full page reload. This re-fetches index.html, every script (asset_url's
   // mtime-versioned URLs pull newly deployed code immediately) and every
   // data payload from scratch. The old in-place refresh kept the view but
   // could not pick up code changes and left tab caches to invalidate by
@@ -7397,7 +7423,15 @@ document.addEventListener("DOMContentLoaded", function () {
       refreshBtn.dataset.busy = "1";
       refreshBtn.innerHTML =
         '<span class="loader" style="width: 20px; height: 20px;"></span>';
-      window.location.reload();
+      // In-place refresh of whatever view is on screen — keeps the current
+      // tab, its filters and fullscreen (a full reload dropped all three and
+      // bounced back to Rooms). Newly deployed code is picked up by the SW +
+      // versioned assets on the next natural load, not here.
+      try { window.refreshCurrentView(); } catch (e) { console.warn("refresh failed", e); }
+      setTimeout(() => {
+        refreshBtn.innerHTML = '<i class="fas fa-sync-alt"></i>';
+        refreshBtn.dataset.busy = "0";
+      }, 800);
     });
   }
 

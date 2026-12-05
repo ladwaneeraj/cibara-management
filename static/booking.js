@@ -3,6 +3,7 @@ let bookings = [];
 let filteredBookings = [];
 let currentBookingFilter = "upcoming";
 let _activeBookingForWhatsApp = null; // stores the full booking object currently shown in details modal
+let abandonedLeads = null; // follow-up leads (abandoned online bookings); null until first load
 
 // OTA prepaid sources behave identically in the UI (prepaid, settles via OTA,
 // no money collected from the guest at the hotel): MMT and Agoda.
@@ -1352,6 +1353,7 @@ async function fetchBookings() {
     if (result.success) {
       bookings = result.bookings;
       renderBookings();
+      loadAbandonedLeads(); // refresh the Follow-ups count (and view, if open)
     } else {
       showNotification(result.message || "Error fetching bookings", "error");
     }
@@ -1365,6 +1367,13 @@ async function fetchBookings() {
 function renderBookings() {
   const bookingsList = document.getElementById("bookings-list");
   if (!bookingsList) return;
+
+  // Follow-ups is a separate view (abandoned online bookings to recover),
+  // not a status filter over `bookings` — it has its own data + cards.
+  if (currentBookingFilter === "followups") {
+    renderFollowups(bookingsList);
+    return;
+  }
 
   // Apply filter
   const today = new Date();
@@ -4759,6 +4768,15 @@ async function sendWhatsAppBookingConfirmation() {
       if (win) win.location = url;
       else window.open(url, "_blank");
       showNotification("✅ Opening WhatsApp...", "success");
+      // Record the sent-state here so the card flips to "Confirmation sent" no
+      // matter which button fired this (card cue OR the details-modal WhatsApp
+      // button, which used to call this directly without marking). Idempotent;
+      // web bookings keep their own per-device cue (_markWebConfirmSent).
+      if (bookingId && bk.booking_source !== "web") {
+        _markWaConfirmSent(bookingId);
+        _markBookingContacted(bookingId, "confirm");
+        if (typeof renderBookings === "function") renderBookings();
+      }
       return;
     }
 
@@ -4881,6 +4899,187 @@ function sendReviewRequest(bookingId) {
   _markBookingContacted(bookingId, "review");
   if (typeof renderBookings === "function") renderBookings();
 }
+
+// ── Follow-ups: recover abandoned online bookings ───────────────────────────
+// A guest who started a web booking but never paid leaves an `expired` hold
+// (hidden from the normal list). /get_abandoned_bookings surfaces these as
+// leads so staff can call / WhatsApp and recover the booking.
+async function loadAbandonedLeads() {
+  try {
+    const res = await apiFetch("/get_abandoned_bookings");
+    const data = await res.json();
+    abandonedLeads = data && data.success && data.leads ? data.leads : [];
+  } catch (e) {
+    abandonedLeads = abandonedLeads || [];
+  }
+  _updateFollowupsCount();
+  _notifyNewLeads();
+  if (currentBookingFilter === "followups") {
+    const list = document.getElementById("bookings-list");
+    if (list) renderFollowups(list);
+  }
+}
+
+// Toast when a guest enters their details on the website (a new, un-contacted
+// lead appears). Seen ids are per-device; the first run seeds silently so the
+// existing backlog doesn't all toast at once.
+function _notifyNewLeads() {
+  try {
+    const KEY = "cibara_seen_leads";
+    const firstRun = localStorage.getItem(KEY) === null;
+    const seen = new Set(firstRun ? [] : JSON.parse(localStorage.getItem(KEY) || "[]"));
+    const active = (abandonedLeads || []).filter((b) => !b.followup_contacted_at);
+    const fresh = active.filter((b) => !seen.has(b.booking_id));
+    active.forEach((b) => seen.add(b.booking_id));
+    localStorage.setItem(KEY, JSON.stringify([...seen]));
+    _updateBookingNavDot();
+    if (!firstRun && fresh.length && typeof showNotification === "function") {
+      const f = fresh[0];
+      showNotification(
+        fresh.length === 1
+          ? `📞 New website lead: ${f.guest_name || "Guest"} (Room ${f.room}) — call to help them book`
+          : `📞 ${fresh.length} new website leads — open Bookings → Follow-ups`,
+        "info",
+      );
+    }
+  } catch (e) { /* storage unavailable — the Follow-ups badge still shows the count */ }
+}
+
+// Mark the bottom-nav Bookings icon when there are un-contacted leads, so staff
+// see them without being on the Bookings tab.
+function _updateBookingNavDot() {
+  const nav = document.querySelector('.nav-item[data-tab="bookings"], #nav-bookings, [data-nav="bookings"]');
+  if (!nav) return;
+  const pending = (abandonedLeads || []).filter((b) => !b.followup_contacted_at).length;
+  nav.classList.toggle("has-leads", pending > 0);
+}
+
+function _updateFollowupsCount() {
+  const badge = document.getElementById("bk-followups-count");
+  if (!badge) return;
+  // The badge is a to-do count: only leads NOT yet contacted. Contacted ones
+  // stay in the list as a record but don't nag.
+  const n = (abandonedLeads || []).filter((b) => !b.followup_contacted_at).length;
+  badge.textContent = n;
+  badge.hidden = n === 0;
+}
+
+function renderFollowups(container) {
+  if (abandonedLeads === null) {
+    container.innerHTML =
+      '<div class="empty-state"><i class="fas fa-spinner fa-spin fa-2x"></i><p>Loading follow-ups…</p></div>';
+    loadAbandonedLeads();
+    return;
+  }
+  if (!abandonedLeads.length) {
+    container.innerHTML =
+      '<div class="empty-state"><i class="fas fa-check-circle fa-3x"></i>' +
+      "<p>No pending follow-ups — everyone who started a booking has paid or been contacted.</p></div>";
+    return;
+  }
+  // Un-contacted (to-do) first, then contacted leads kept as a record.
+  const ordered = (abandonedLeads || []).slice().sort((a, b) => {
+    const ac = a.followup_contacted_at ? 1 : 0;
+    const bc = b.followup_contacted_at ? 1 : 0;
+    if (ac !== bc) return ac - bc;
+    return String(b.created_at || "").localeCompare(String(a.created_at || ""));
+  });
+  let html = "";
+  ordered.forEach((b) => {
+    const ci = new Date(b.check_in_date);
+    const co = new Date(b.check_out_date);
+    const nights = Math.max(1, Math.round((co - ci) / 86400000));
+    const ac = b.is_ac ? ' <span style="font-size:0.7rem;color:#0ea5e9;">❄️</span>' : "";
+    const phone = _waNormalisePhone(b.guest_mobile || "");
+    const done = !!b.followup_contacted_at;
+    const started = b.status === "pending_payment"; // details entered, paying now
+    const contactedBadge = done
+      ? '<span class="bk-lead-contacted"><i class="fas fa-check-circle"></i> Contacted</span>'
+      : started
+        ? '<span class="bk-lead-started"><i class="fas fa-hourglass-half"></i> Booking started</span>'
+        : '<span class="payment-badge unpaid">Didn\'t pay</span>';
+    const markBtn = done
+      ? `<button type="button" class="bk-lead-btn bk-lead-undo" onclick="undoFollowup('${b.booking_id}')">
+            <i class="fas fa-rotate-left"></i> Undo contacted</button>`
+      : `<button type="button" class="bk-lead-btn bk-lead-mark" onclick="markFollowupDone('${b.booking_id}')">
+            <i class="fas fa-check"></i> Mark contacted</button>`;
+    html += `
+      <div class="booking-item bk-lead${done ? " bk-lead-done" : ""}">
+        <div class="booking-header">
+          <div class="booking-room">Room ${escHtml(String(b.room || "?"))}${ac}</div>
+          <div class="booking-badges">
+            <span class="booking-source-badge src-web"><i class="fas fa-globe"></i> WEB</span>
+            ${contactedBadge}
+          </div>
+        </div>
+        <div class="booking-guest">${escHtml(b.guest_name || "Guest")}</div>
+        <div class="bk-stay-line">
+          <i class="fas fa-calendar-check"></i> ${formatDate(ci)}
+          <span class="bk-stay-sep">&rarr;</span> ${formatDate(co)}
+          <span class="bk-stay-sep">&middot;</span> ${nights} night${nights !== 1 ? "s" : ""}
+          <span class="bk-stay-sep">&middot;</span>
+          <span class="bk-stay-guests"><i class="fas fa-user"></i> ${b.guest_count || 1}</span>
+        </div>
+        <div class="booking-footer">
+          <div class="bk-lead-when"><i class="far fa-clock"></i> ${started ? "Started" : "Tried"} ${_leadTimeAgo(b.created_at)}</div>
+          <div class="booking-amount">${b.total_amount != null ? "₹" + b.total_amount : ""}</div>
+        </div>
+        <div class="bk-lead-actions">
+          <a class="bk-lead-btn bk-lead-call" href="tel:+${phone}">
+            <i class="fas fa-phone"></i> Call</a>
+          <button type="button" class="bk-lead-btn bk-lead-wa" onclick="whatsappLead('${b.booking_id}')">
+            <i class="fab fa-whatsapp"></i> WhatsApp</button>
+          ${markBtn}
+        </div>
+      </div>`;
+  });
+  container.innerHTML = html;
+}
+
+function _leadTimeAgo(iso) {
+  if (!iso) return "recently";
+  const then = new Date(iso);
+  const mins = Math.round((new Date() - then) / 60000);
+  if (isNaN(mins)) return "recently";
+  if (mins < 60) return `${Math.max(1, mins)} min ago`;
+  const hrs = Math.round(mins / 60);
+  if (hrs < 24) return `${hrs} hour${hrs !== 1 ? "s" : ""} ago`;
+  const days = Math.round(hrs / 24);
+  return `${days} day${days !== 1 ? "s" : ""} ago`;
+}
+
+function whatsappLead(bookingId) {
+  const b = (abandonedLeads || []).find((x) => x.booking_id === bookingId);
+  if (!b) { showNotification("Lead not found", "error"); return; }
+  const phone = _waNormalisePhone(b.guest_mobile || "");
+  if (!phone) { showNotification("Phone number not available", "error"); return; }
+  const name = (b.guest_name || "").split(" ")[0] || "there";
+  const msg = `Hi ${name}, this is Cibara Comforts. I saw you were booking Room ${b.room} with us but the payment didn't go through. `
+    + "The room is still available — can I help you complete the booking? 🙏";
+  _waOpen(phone, msg);
+}
+
+function _setFollowupContacted(bookingId, contacted) {
+  // Keep the lead in the list — just flip its contacted state (a record, not a
+  // deletion). The badge recounts; contacted leads sink to the bottom.
+  const b = (abandonedLeads || []).find((x) => x.booking_id === bookingId);
+  if (b) b.followup_contacted_at = contacted ? new Date().toISOString() : null;
+  _updateFollowupsCount();
+  const list = document.getElementById("bookings-list");
+  if (list && currentBookingFilter === "followups") renderFollowups(list);
+  try {
+    apiFetch("/mark_booking_contacted", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ booking_id: bookingId, kind: "followup", undo: !contacted }),
+    }).then(() =>
+      showNotification(contacted ? "Marked as contacted" : "Moved back to pending", "success"),
+    ).catch(() => {});
+  } catch (e) { /* best effort — local state already updated */ }
+}
+
+function markFollowupDone(bookingId) { _setFollowupContacted(bookingId, true); }
+function undoFollowup(bookingId) { _setFollowupContacted(bookingId, false); }
 
 // Fill the "Bill …" chips on the Completed tab from one batched server lookup.
 // Resolved numbers are cached so switching tabs doesn't refetch.

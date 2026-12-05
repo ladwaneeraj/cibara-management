@@ -26,6 +26,7 @@ from routes.staff import staff_bp
 from routes.manual_bill import manual_bill_bp
 from routes.guest import guest_bp
 from routes.web import web_bp
+from routes.pricing import pricing_bp
 from flask_cors import CORS
 from services.auth_service import load_current_user, login_required
 from services import push_service
@@ -434,6 +435,7 @@ app.register_blueprint(maintenance_bp)   # /maintenance/* — deep-check rounds,
 app.register_blueprint(insights_bp)      # /insights/* — admin-only daily operations analytics
 app.register_blueprint(analytics_bp)     # /analytics/* — admin-only register-based analytics + nightly snapshot
 app.register_blueprint(staff_bp)         # /staff/* — attendance, advances, salary payroll
+app.register_blueprint(pricing_bp,    url_prefix="")  # /settings/room_pricing, /price_overrides
 app.register_blueprint(manual_bill_bp)   # /manual_bill/* — operator-authored backdated bills
 app.register_blueprint(web_bp)           # /web/* — public guest-website endpoints (CORS via WEB_ALLOWED_ORIGINS)
 

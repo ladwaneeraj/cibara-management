@@ -124,8 +124,10 @@
     try {
       if (!("Notification" in global) || Notification.permission !== "granted") return;
       if (document.visibilityState === "visible" && _panelOpen) return;
-      const n = new Notification("Room " + req.room + ": " + kindLabel(req.kind), {
-        body: req.note || "New guest request",
+      const n = new Notification("🔔 New guest request", {
+        body: "Room " + req.room + "  ·  " + kindLabel(req.kind) + (req.note ? "  ·  " + req.note : ""),
+        icon: "/static/icons/icon-192.png",
+        badge: "/static/icons/favicon-32.png",
         tag: "guest-request-" + req.id,
       });
       n.onclick = function () { global.focus(); openPanel(); n.close(); };

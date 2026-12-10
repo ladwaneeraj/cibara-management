@@ -27,6 +27,58 @@ VALID_PAYMENT_METHODS = {"cash", "upi", "card", "online", "balance", "ota", "alr
 # (calendar + list, fed by /get_bookings) must never show them.
 _HIDDEN_BOOKING_STATUSES = {"pending_payment", "expired"}
 
+# Statuses that count as a live, un-fulfilled booking for the same-guest guard.
+# cancelled/expired don't block; checked_in/checked_out mean the stay is already
+# handled by room occupancy, not by a second future booking.
+_LIVE_BOOKING_STATUSES = {"confirmed", "pending_payment"}
+
+
+def _digits(mobile):
+    """Last 10 digits of a phone number, so '+91 79768…' == '79768…'."""
+    d = "".join(ch for ch in str(mobile or "") if ch.isdigit())
+    return d[-10:] if len(d) >= 10 else d
+
+
+def _guest_booking_conflict(guest_mobile, check_in_date, check_out_date, ignore_id=None):
+    """Room of an existing live booking for the SAME guest (by mobile) whose
+    stay overlaps [check_in_date, check_out_date), or None. Stops two staff
+    from double-booking the same guest for the same dates.
+
+    shortcut: pre-write query, not a transaction — catches the realistic case
+    (seconds apart, as seen in prod); upgrade to a txn if truly simultaneous
+    sub-second double-submits recur.
+    """
+    target = _digits(guest_mobile)
+    if not target:
+        return None
+    try:
+        ci = datetime.strptime(check_in_date, "%Y-%m-%d")
+        co = datetime.strptime(check_out_date, "%Y-%m-%d")
+    except (TypeError, ValueError):
+        return None
+    stream = (
+        bookings_ref
+        .where("check_out_date", ">=", check_in_date)
+        .where("check_in_date", "<=", check_out_date)
+        .stream()
+    )
+    for doc in stream:
+        if ignore_id and doc.id == ignore_id:
+            continue
+        b = doc.to_dict()
+        if b.get("status") not in _LIVE_BOOKING_STATUSES:
+            continue
+        if _digits(b.get("guest_mobile")) != target:
+            continue
+        try:
+            b_ci = datetime.strptime(b["check_in_date"], "%Y-%m-%d")
+            b_co = datetime.strptime(b["check_out_date"], "%Y-%m-%d")
+        except (KeyError, ValueError):
+            continue
+        if ci < b_co and co > b_ci:
+            return b.get("room")
+    return None
+
 
 @bookings_bp.route("/get_bookings", methods=["GET"])
 def get_bookings():
@@ -383,6 +435,14 @@ def create_booking():
         if not str(booking_data.get("guest_name", "")).strip():
             return jsonify(success=False, message="Guest name cannot be blank")
 
+        # Same-guest guard: block a second live booking for this guest over the
+        # same dates (two staff booking the same arrival at once).
+        dup_room = _guest_booking_conflict(
+            booking_data.get("guest_mobile"),
+            booking_data["check_in_date"], booking_data["check_out_date"])
+        if dup_room:
+            return jsonify(success=False, message=f"{booking_data['guest_name'].strip()} already has a booking for these dates (Room {dup_room}). Cancel or edit that booking instead.")
+
         booking_id = str(uuid.uuid4())
         booking_source = booking_data.get("booking_source", "normal")
         # Agoda too — the New Booking form offers it as a source (the
@@ -556,6 +616,12 @@ def create_multi_booking():
                 return jsonify(success=False, message=f"Room {room}: guest name is required")
             if not guest_mobile:
                 return jsonify(success=False, message=f"Room {room}: guest mobile is required")
+
+            # Same-guest guard (see create_booking): don't let this guest be
+            # double-booked over these dates by another staff member.
+            dup_room = _guest_booking_conflict(guest_mobile, check_in_date, check_out_date)
+            if dup_room:
+                return jsonify(success=False, message=f"{guest_name} already has a booking for these dates (Room {dup_room}). Cancel or edit that booking instead.")
 
             try:
                 total_amount = int(r.get("total_amount"))
@@ -1476,6 +1542,8 @@ def check_availability():
             .stream()
         )
         booked_rooms = set()
+        # Latest check-out among overlapping bookings per room → when it frees up.
+        booked_until = {}
 
         for booking_doc in bookings_stream:
             booking = booking_doc.to_dict()
@@ -1490,6 +1558,9 @@ def check_availability():
 
             if check_in < booking_check_out and check_out > booking_check_in:
                 booked_rooms.add(booking["room"])
+                prev = booked_until.get(booking["room"])
+                if prev is None or booking["check_out_date"] > prev:
+                    booked_until[booking["room"]] = booking["check_out_date"]
 
         # Read all rooms ONCE — reuse for both occupied-status check and full list
         today = datetime.now(IST).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -1509,7 +1580,7 @@ def check_availability():
         available_rooms = [room for room in all_rooms if room not in booked_rooms]
         available_rooms.sort(key=lambda r: (int(r) if r.isdigit() else float('inf'), r))
 
-        return jsonify(success=True, available_rooms=available_rooms)
+        return jsonify(success=True, available_rooms=available_rooms, booked_until=booked_until)
         
     except Exception as e:
         logger.error(f"Error checking availability: {str(e)}")

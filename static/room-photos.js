@@ -101,6 +101,7 @@
 
   function kindsFor(context, serviceType, room) {
     if (context === "service") {
+      if (serviceType === "both") return KINDS.filter(function (k) { return k.key === "bed" || k.key === "washroom"; });
       return KINDS.filter(function (k) { return k.key === (serviceType === "room" ? "bed" : "washroom"); });
     }
     return KINDS.filter(function (k) { return !k.premium || isPremiumRoom(room); });

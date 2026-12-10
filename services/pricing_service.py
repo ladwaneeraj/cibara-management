@@ -32,9 +32,6 @@ Resolution for a stay: the override active on the stay date wins per category;
 categories it doesn't mention fall back to the base doc; the base doc falls
 back to DEFAULT_PRICING. Any read failure falls back to DEFAULT_PRICING, so a
 Firestore outage can never break a bill.
-
-220/221/222 are their own category ("regular-plus") because they are priced
-differently from the rest of Regular.
 """
 from __future__ import annotations
 
@@ -46,7 +43,6 @@ import config
 
 _PRICING_DOC = "room_pricing"
 _OVERRIDES_COLLECTION = "price_overrides"
-_REGULAR_PLUS_ROOMS = ("220", "221", "222")
 
 DT = Union[datetime, str]
 
@@ -57,7 +53,6 @@ DEFAULT_PRICING = {
         "premium":            {"single": 1200, "double": 1200, "extra": 300},
         "deluxe":             {"single": 900,  "double": 900,  "extra": 300},
         "regular":            {"single": 450,  "double": 700,  "extra": 300},
-        "regular-plus":       {"single": 700,  "double": 1000, "extra": 300},
         "single-attach":      {"single": 450,  "double": 700,  "extra": 0},
         "double-non-attach":  {"single": 350,  "double": 500,  "extra": 0},
         "single-non-attach":  {"single": 250,  "double": 250,  "extra": 0},
@@ -72,7 +67,6 @@ CATEGORY_LABELS = [
     ("premium",           "Premium (AC)"),
     ("deluxe",            "Deluxe"),
     ("regular",           "Regular"),
-    ("regular-plus",      "Regular+ (220–222)"),
     ("single-attach",     "Single (attached)"),
     ("double-non-attach", "Double"),
     ("single-non-attach", "Single"),
@@ -86,11 +80,8 @@ _CACHE_TTL = 30  # seconds
 
 # ── category resolution ──────────────────────────────────────────────────────
 def category_of(room) -> str:
-    """Pricing category for a room, splitting 220/221/222 into 'regular-plus'."""
-    key = str(room)
-    if key in _REGULAR_PLUS_ROOMS:
-        return "regular-plus"
-    return config.room_category(key)
+    """Pricing category for a room (same slabs as config.room_category)."""
+    return config.room_category(str(room))
 
 
 def _rates(cats: dict, cat: str) -> dict:

@@ -20,7 +20,6 @@
     "premium": ["single", "double", "extra"],
     "deluxe": ["single", "double", "extra"],
     "regular": ["single", "double", "extra"],
-    "regular-plus": ["single", "double", "extra"],
     "single-attach": ["single", "double"],
     "double-non-attach": ["single", "double"],
     "single-non-attach": ["single"],

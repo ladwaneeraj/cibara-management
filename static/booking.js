@@ -176,6 +176,32 @@ function getBookingRatePerNight(roomNumber, guestCount) {
   return 500;
 }
 
+// Default guest count when a room is first picked — mirrors the room grid /
+// check-in rule in script.js (double-occupancy rooms default to 2).
+function bookingDefaultGuests(room) {
+  var n = parseInt(room, 10);
+  if ((n >= 200 && n <= 211) || n === 215 || (n >= 223 && n <= 227) || (n >= 23 && n <= 27)) return 2;
+  return 1;
+}
+
+// Room category key + short tag for seat tiles / selected rows.
+// Reuses script.js's _ROOM_CATEGORY_MAP / _CATEGORY_LABELS (shared globals).
+function bookingRoomCat(room) {
+  var key = (typeof _ROOM_CATEGORY_MAP !== "undefined" && _ROOM_CATEGORY_MAP.get(String(room))) || "other";
+  var full = (typeof _CATEGORY_LABELS !== "undefined" && _CATEGORY_LABELS[key]) || "Room";
+  // Short one-word tag for the seat map / selected rows (owner request).
+  var tag = { "single-non-attach": "Single", "single-attach": "Single", "double-non-attach": "Double" }[key]
+            || full.replace(/ Room$/, "");
+  return { key: key, label: full, tag: tag };
+}
+
+// "2026-12-12" -> "12 Dec" (for sold-room "booked till" hints).
+function mbFmtDate(ymd) {
+  var d = new Date(ymd + "T00:00:00");
+  if (isNaN(d)) return ymd;
+  return d.getDate() + " " + d.toLocaleString("en-US", { month: "short" });
+}
+
 // AC rooms in the booking form (200-206, not 207 which has no AC)
 const BOOKING_AC_ROOMS = ["200","201","202","203","204","205","206"];
 const BOOKING_AC_SURCHARGE = 600;
@@ -190,25 +216,23 @@ function updateBookingPriceCalc() {
   const nightsEl     = document.getElementById("booking-nights-count");
   const acToggle     = document.getElementById("booking-ac-toggle");
   const acContainer  = document.getElementById("booking-ac-toggle-container");
-  const acLabel      = document.getElementById("booking-ac-label");
-  const acSlider     = document.getElementById("booking-ac-slider");
 
   const room      = roomSelect ? roomSelect.value : "";
   const checkIn   = checkInEl ? checkInEl.value : "";
   const checkOut  = checkOutEl ? checkOutEl.value : "";
   const guests    = guestCountEl ? parseInt(guestCountEl.value) || 1 : 1;
 
-  // Show/hide AC toggle
+  // Show/hide AC segmented toggle (only premium rooms have AC)
   const isAcRoom = BOOKING_AC_ROOMS.includes(String(room));
-  if (acContainer) acContainer.style.display = isAcRoom ? "block" : "none";
+  if (acContainer) acContainer.style.display = isAcRoom ? "" : "none";
   if (!isAcRoom && acToggle) acToggle.checked = false;
 
-  // Update AC label + slider color dynamically
-  if (acToggle && acLabel && acSlider) {
-    const on = acToggle.checked;
-    acLabel.textContent = on ? "ON" : "OFF";
-    acLabel.style.color = on ? "#0284c7" : "#64748b";
-    acSlider.style.background = on ? "#0ea5e9" : "#cbd5e1";
+  // Sync the AC / Non-AC segmented buttons to the (hidden) checkbox state
+  const acSeg = document.getElementById("booking-ac-seg");
+  if (acSeg && acToggle) {
+    acSeg.querySelectorAll(".bk-acseg-btn").forEach(function (b) {
+      b.classList.toggle("active", (b.dataset.ac === "1") === acToggle.checked);
+    });
   }
 
   // Calculate nights
@@ -232,6 +256,16 @@ function updateBookingPriceCalc() {
     // Fire input event so remaining recalculates
     totalEl.dispatchEvent(new Event("input"));
   }
+}
+
+// Payment/notes block stays hidden until a room is picked, so the modal opens
+// short (dates → room → the rest). Source is always "normal", so the MMT block
+// is irrelevant here.
+function setBookingDetailVisible(show) {
+  var pay = document.getElementById("booking-normal-payment-fields");
+  var notes = document.getElementById("booking-notes-group");
+  if (pay) pay.style.display = show ? "" : "none";
+  if (notes) notes.style.display = show ? "" : "none";
 }
 
 // Initialize Booking Form
@@ -284,23 +318,38 @@ function initializeBookingForm() {
     guestCountEl.addEventListener("change", onGuestEdit);
   }
 
-  // AC toggle change → recalc price
+  // AC toggle change → recalc price. The visible control is the AC / Non-AC
+  // segmented toggle, which drives this hidden checkbox.
   const acToggle = document.getElementById("booking-ac-toggle");
   if (acToggle) {
     acToggle.addEventListener("change", updateBookingPriceCalc);
   }
+  const acSeg = document.getElementById("booking-ac-seg");
+  if (acSeg) {
+    acSeg.addEventListener("click", function (e) {
+      const b = e.target.closest(".bk-acseg-btn");
+      if (!b || !acToggle) return;
+      acToggle.checked = b.dataset.ac === "1";
+      acToggle.dispatchEvent(new Event("change"));
+    });
+  }
 
-  // Room selection change → default the guest count to 2 (standard occupancy)
-  // unless the operator already set it, show/hide AC toggle, recalc price.
+  // Room selection change → default the guest count to the room grid's default
+  // (2 for double-occupancy rooms, else 1 — see bookingDefaultGuests) unless the
+  // operator already set it; show/hide AC toggle; recalc price.
   const roomSelect = document.getElementById("booking-room");
   if (roomSelect) {
     roomSelect.addEventListener("change", function () {
       if (roomSelect.value && guestCountEl && guestCountEl.dataset.touched !== "1") {
-        guestCountEl.value = 2;
+        guestCountEl.value = bookingDefaultGuests(roomSelect.value);
       }
+      setBookingDetailVisible(!!roomSelect.value);
       updateBookingPriceCalc();
     });
   }
+
+  // Clock-style check-in time picker (reuses openClockPicker) for the single form.
+  bindTimeButton("booking-check-in-time-btn", "booking-check-in-time", "14:00");
 
   // Booking Source toggle
   const bookingSourceSelect = document.getElementById("booking-source");
@@ -373,6 +422,15 @@ function initializeBookingForm() {
       remainingAmount.textContent = "₹" + (total - partial);
       partialPayment.setCustomValidity(
         partial > total ? "Partial payment cannot exceed total amount" : "");
+      // Big computed-total display + "₹rate × N nights" subtext (mockup).
+      const disp = document.getElementById("booking-total-display");
+      if (disp) disp.textContent = "₹" + total;
+      const sub = document.getElementById("booking-total-sub");
+      if (sub) {
+        const rate = parseInt(document.getElementById("booking-rate-per-night").value) || 0;
+        const nights = parseInt(document.getElementById("booking-nights-count").textContent) || 0;
+        sub.textContent = (rate && nights) ? ("₹" + rate + " × " + nights + " night" + (nights > 1 ? "s" : "")) : "";
+      }
     };
 
     totalAmount.addEventListener("input", calculateRemaining);
@@ -384,6 +442,23 @@ function initializeBookingForm() {
   if (otaSettlementForm) {
     otaSettlementForm.addEventListener("submit", submitOtaSettlement);
   }
+
+  // ± guest steppers (single + multi, incl. dynamically-added room cards).
+  // Delegated once; dispatches input+change so the existing price listeners fire.
+  document.addEventListener("click", function (e) {
+    const up = e.target.closest(".bk-step-up");
+    const dn = e.target.closest(".bk-step-dn");
+    if (!up && !dn) return;
+    const wrap = (up || dn).closest(".bk-stepper");
+    const inp = wrap && wrap.querySelector("input");
+    if (!inp) return;
+    const min = parseInt(inp.min || "1") || 1;
+    let v = (parseInt(inp.value) || min) + (up ? 1 : -1);
+    if (v < min) v = min;
+    inp.value = v;
+    inp.dispatchEvent(new Event("input", { bubbles: true }));
+    inp.dispatchEvent(new Event("change", { bubbles: true }));
+  });
 
   // Form submission
   bookingForm.addEventListener("submit", createBooking);
@@ -686,26 +761,17 @@ function initMultiBookingModal() {
         if (selectedDates.length >= 1 && ci) ci.value = toYMD(selectedDates[0]);
         if (selectedDates.length === 2 && co) {
           co.value = toYMD(selectedDates[1]);
-          refreshMultiBookingRoomOptions();
-          updateAllMultiBookingRowRates();
+          renderMultiBookingGrid();
         }
       },
     });
   }
 
-  var addBtn = document.getElementById("mb-add-room-btn");
-  if (addBtn) {
-    addBtn.addEventListener("click", function () {
-      addMultiBookingRoomRow();
-    });
-  }
+  bindTimeButton("mb-check-in-time-btn", "mb-check-in-time", "14:00");
 
-  var sameGuestToggle = document.getElementById("mb-same-guest-toggle");
-  if (sameGuestToggle) {
-    sameGuestToggle.addEventListener("change", function () {
-      setMultiBookingSameGuestMode(sameGuestToggle.checked);
-    });
-  }
+  // Single advance field — re-clamps and re-sums on edit.
+  var advTotal = document.getElementById("mb-advance-total");
+  if (advTotal) advTotal.addEventListener("input", recalcMultiBookingTotals);
 
   if (typeof attachMultiBookingMobileLookup === "function") {
     attachMultiBookingMobileLookup(
@@ -722,6 +788,7 @@ function initMultiBookingModal() {
       });
       this.classList.add("active");
       document.getElementById("mb-payment-method").value = this.dataset.payment;
+      mbDisarmConfirm();   // summary shows the method → re-confirm after a change
     });
   });
 
@@ -735,34 +802,55 @@ function initMultiBookingModal() {
   var form = document.getElementById("multi-booking-form");
   if (form) form.addEventListener("submit", submitMultiBooking);
 
-  var container = document.getElementById("mb-rooms-container");
-  if (container) {
-    container.addEventListener("input", function (e) {
-      if (e.target.classList.contains("mb-rate")) {
-        updateMultiBookingRowTotal(e.target.closest(".mb-room-row"));
+  // Room map: tap a seat to select/deselect. Delegated so it survives re-paints.
+  var grid = document.getElementById("mb-rooms-grid");
+  if (grid) {
+    grid.addEventListener("click", function (e) {
+      // AC pill on an AC-capable seat: toggle AC (selecting the room if needed).
+      var acbtn = e.target.closest(".mb-seat-ac");
+      if (acbtn) {
+        var ar = acbtn.dataset.acroom;
+        if (!_mbSelected[ar]) _mbSelected[ar] = { guests: bookingDefaultGuests(ar), ac: true };
+        else _mbSelected[ar].ac = !_mbSelected[ar].ac;
+        paintMultiGrid();
+        return;
       }
-      if (e.target.classList.contains("mb-guest-count")) {
-        e.target.dataset.touched = "1"; // operator set it — don't auto-override
-        updateMultiBookingRowRate(e.target.closest(".mb-room-row"));
+      var seat = e.target.closest(".mb-seat");
+      if (!seat) return;
+      if (seat.classList.contains("booked")) {
+        if (seat.dataset.sold) showNotification("Room " + seat.dataset.sold + " is booked till " + mbFmtDate(_mbBookedUntil[seat.dataset.sold]), "info");
+        return;
       }
-      updateMultiBookingSummary();
+      if (!seat.dataset.room) return;
+      var r = seat.dataset.room;
+      if (_mbSelected[r]) delete _mbSelected[r];
+      else _mbSelected[r] = { guests: bookingDefaultGuests(r), ac: false };
+      paintMultiGrid();
     });
-    container.addEventListener("change", function (e) {
-      if (e.target.classList.contains("mb-room-select")) {
-        refreshMultiBookingRoomOptions();
-        // Default this row's guest count to 2 (standard occupancy) on room
-        // pick, unless the operator already typed one.
-        var gc = e.target.closest(".mb-room-row").querySelector(".mb-guest-count");
-        if (e.target.value && gc && gc.dataset.touched !== "1") gc.value = 2;
-        updateMultiBookingRowRate(e.target.closest(".mb-room-row"));
+  }
+
+  // Selected list: per-room AC toggle, guest stepper, remove. Delegated.
+  var selList = document.getElementById("mb-selected-list");
+  if (selList) {
+    selList.addEventListener("click", function (e) {
+      var seg = e.target.closest(".bk-acseg-btn");
+      if (seg) {
+        var r = seg.dataset.room;
+        if (_mbSelected[r]) { _mbSelected[r].ac = (seg.dataset.ac === "1"); paintMultiGrid(); }
+        return;
       }
-      if (e.target.classList.contains("mb-room-ac-toggle")) {
-        updateMultiBookingRowRate(e.target.closest(".mb-room-row"));
+      var up = e.target.closest(".mb-g-up");
+      var dn = e.target.closest(".mb-g-dn");
+      if (up || dn) {
+        var rg = (up || dn).dataset.room;
+        if (_mbSelected[rg]) {
+          _mbSelected[rg].guests = Math.max(1, (_mbSelected[rg].guests || 1) + (up ? 1 : -1));
+          paintMultiGrid();
+        }
+        return;
       }
-    });
-    container.addEventListener("click", function (e) {
-      var removeBtn = e.target.closest(".mb-remove-room-btn");
-      if (removeBtn) removeMultiBookingRoomRow(removeBtn.closest(".mb-room-row"));
+      var x = e.target.closest(".mb-sel-x");
+      if (x) { delete _mbSelected[x.dataset.room]; paintMultiGrid(); }
     });
   }
 
@@ -805,6 +893,9 @@ function setBookingMode(mode) {
 }
 
 function multiBookingRoomRowHtml() {
+  // Compact grid card: room + guests + per-room price are editable inside each
+  // cell. Advance is NOT entered here — it is distributed top-down from the one
+  // #mb-advance-total field into each card's hidden .mb-advance (submit reads it).
   return (
     '<div class="mb-room-row">' +
       '<div class="mb-room-row-head">' +
@@ -813,24 +904,28 @@ function multiBookingRoomRowHtml() {
           '<i class="fas fa-times"></i>' +
         '</button>' +
       '</div>' +
-      '<div class="bk-row">' +
+      '<div class="mb-card-grid">' +
         '<div class="form-group">' +
           '<label class="form-label">Room</label>' +
           '<select class="form-control mb-room-select" required><option value="">Select dates first</option></select>' +
         '</div>' +
         '<div class="form-group">' +
-          '<label class="form-label"># Guests</label>' +
-          '<input type="number" class="form-control mb-guest-count" value="1" min="1" />' +
+          '<label class="form-label">Guests</label>' +
+          '<div class="bk-stepper">' +
+            '<button type="button" class="bk-step-dn" aria-label="Fewer guests">&minus;</button>' +
+            '<input type="number" class="form-control bk-step-input mb-guest-count" value="1" min="1" />' +
+            '<button type="button" class="bk-step-up" aria-label="More guests">+</button>' +
+          '</div>' +
         '</div>' +
       '</div>' +
-      '<div class="bk-row mb-room-guest-fields">' +
+      '<div class="mb-card-grid mb-room-guest-fields">' +
         '<div class="form-group">' +
           '<label class="form-label">Guest Name</label>' +
           '<input type="text" class="form-control mb-guest-name" placeholder="Full name" required autocomplete="off" />' +
         '</div>' +
         '<div class="form-group" style="position:relative;">' +
           '<label class="form-label">Mobile</label>' +
-          '<input type="tel" class="form-control mb-guest-mobile" placeholder="Mobile (+91 / spaces ok)" required inputmode="numeric" autocomplete="off" />' +
+          '<input type="tel" class="form-control mb-guest-mobile" placeholder="+91 / spaces ok" required inputmode="numeric" autocomplete="off" />' +
           '<div class="mb-mobile-suggestions" style="display:none;"></div>' +
         '</div>' +
       '</div>' +
@@ -841,22 +936,37 @@ function multiBookingRoomRowHtml() {
           '<span style="font-size:0.76rem;color:#64748b;">+₹600/night</span>' +
         '</label>' +
       '</div>' +
-      '<div class="bk-row">' +
+      '<div class="mb-card-grid">' +
         '<div class="form-group">' +
-          '<label class="form-label">Rate/Night (₹)</label>' +
-          '<input type="number" class="form-control mb-rate" placeholder="Rate" min="0" />' +
+          '<label class="form-label">Rate/night</label>' +
+          '<div class="bk-amt"><span class="bk-amt-cur">₹</span>' +
+            '<input type="number" class="form-control mb-rate" placeholder="Rate" min="0" /></div>' +
         '</div>' +
-        '<div class="form-group">' +
-          '<label class="form-label">Total Amount (₹)</label>' +
-          '<input type="number" class="form-control mb-total" placeholder="Total" min="0" required />' +
+        '<div class="form-group" style="margin-bottom:0;">' +
+          '<label class="form-label">Total</label>' +
+          '<div class="bk-amt"><span class="bk-amt-cur">₹</span>' +
+            '<input type="number" class="form-control mb-total" placeholder="Total" min="0" required /></div>' +
         '</div>' +
       '</div>' +
-      '<div class="form-group" style="margin-bottom:0;">' +
-        '<label class="form-label">Advance (₹)</label>' +
-        '<input type="number" class="form-control mb-advance" placeholder="Optional" min="0" value="0" />' +
-      '</div>' +
+      '<input type="hidden" class="mb-advance" value="0" />' +
     '</div>'
   );
+}
+
+// Distribute the single #mb-advance-total across the room cards, top room first:
+// each card is filled up to its own total, the remainder cascades to the next.
+// Writes each card's share into its hidden .mb-advance (what submit reads).
+function distributeMultiBookingAdvance() {
+  var totalEl = document.getElementById("mb-advance-total");
+  var pool = totalEl ? (parseInt(totalEl.value) || 0) : 0;
+  document.querySelectorAll("#mb-rooms-container .mb-room-row").forEach(function (row) {
+    var rowTotal = parseInt(row.querySelector(".mb-total").value || 0);
+    var share = Math.max(0, Math.min(pool, rowTotal));
+    pool -= share;
+    var adv = row.querySelector(".mb-advance");
+    if (adv) adv.value = share;
+  });
+  updateMultiBookingSummary();
 }
 
 // Keep each row's "Room N" badge in sync with its position — rows can be
@@ -891,6 +1001,7 @@ function addMultiBookingRoomRow() {
       row.querySelector(".mb-mobile-suggestions")
     );
   }
+  distributeMultiBookingAdvance();
 }
 
 function removeMultiBookingRoomRow(rowEl) {
@@ -903,7 +1014,7 @@ function removeMultiBookingRoomRow(rowEl) {
   rowEl.remove();
   renumberMultiBookingRooms();
   refreshMultiBookingRoomOptions();
-  updateMultiBookingSummary();
+  distributeMultiBookingAdvance();
 }
 
 // "Use the same guest for every room" toggle: hides each row's own
@@ -983,7 +1094,7 @@ function updateMultiBookingRowRate(rowEl) {
 
   rateEl.value = rate;
   totalEl.value = rate * nights;
-  updateMultiBookingSummary();
+  distributeMultiBookingAdvance();
 }
 
 function updateAllMultiBookingRowRates() {
@@ -1036,7 +1147,12 @@ async function refreshMultiBookingRoomOptions() {
       showNotification(result.message || "Error checking availability", "error");
       return;
     }
-    var available = result.available_rooms || [];
+    // 200s (second floor) first — booked far more often — then 1–27, each ascending.
+    var available = (result.available_rooms || []).slice().sort(function (a, b) {
+      var a3 = String(a).length >= 3, b3 = String(b).length >= 3;
+      if (a3 !== b3) return a3 ? -1 : 1;  // 3-digit rooms (200s) first
+      return parseInt(a, 10) - parseInt(b, 10);
+    });
     var chosen = Array.prototype.map.call(rows, function (r) {
       return r.querySelector(".mb-room-select").value;
     }).filter(Boolean);
@@ -1065,13 +1181,234 @@ async function refreshMultiBookingRoomOptions() {
   }
 }
 
+// ── Multi-room tap grid ─────────────────────────────────────────────────
+// Instead of per-room dropdown cards, the operator taps rooms in a grid
+// (200s first, then 1–27). Booked rooms (unavailable for the chosen dates)
+// are greyed and not selectable. A selected tile expands into a "cube" with
+// an AC switch (premium rooms 200–206) and a guest stepper. One shared guest
+// name + mobile applies to every room.
+var _mbSelected = {};   // room -> { guests, ac }
+var _mbAvailable = {};  // room -> true  (selectable for the current dates)
+var _mbBookedUntil = {}; // room -> "YYYY-MM-DD" it frees up (sold tiles)
+var _mbConfirmArmed = false; // second tap of Create All Bookings actually submits
+
+function _mbRoomOrder(a, b) {
+  var a3 = String(a).length >= 3, b3 = String(b).length >= 3;
+  if (a3 !== b3) return a3 ? -1 : 1;   // 3-digit rooms (200s) first
+  return parseInt(a, 10) - parseInt(b, 10);
+}
+
+function mbAllRooms() {
+  return Object.keys(window.rooms || {}).sort(_mbRoomOrder);
+}
+
+function mbNights() {
+  var ci = document.getElementById("mb-check-in").value;
+  var co = document.getElementById("mb-check-out").value;
+  if (!ci || !co) return 0;
+  var n = Math.round((new Date(co) - new Date(ci)) / 86400000);
+  return n > 0 ? n : 0;
+}
+
+function mbRoomRate(room, sel) {
+  var rate = getBookingRatePerNight(room, (sel && sel.guests) || 1);
+  if (BOOKING_AC_ROOMS.indexOf(String(room)) !== -1 && sel && sel.ac) {
+    rate += BOOKING_AC_SURCHARGE;
+  }
+  return rate;
+}
+
+// One compact row per selected room: AC toggle (premium only) + guest stepper
+// + line total + remove. Sorted 200→228 first, then 1→27 (_mbRoomOrder).
+function paintSelectedList() {
+  var list = document.getElementById("mb-selected-list");
+  var cnt = document.getElementById("mb-selected-count");
+  if (!list) { recalcMultiBookingTotals(); return; }
+
+  var nights = mbNights();
+  var rooms = Object.keys(_mbSelected).sort(_mbRoomOrder);
+  if (cnt) cnt.textContent = rooms.length ? "— " + rooms.length + " selected" : "";
+
+  if (!rooms.length) {
+    list.innerHTML = '<div class="mb-sel-empty">No rooms yet — tap the map above.</div>';
+    recalcMultiBookingTotals();
+    return;
+  }
+
+  list.innerHTML = rooms.map(function (room) {
+    var sel = _mbSelected[room];
+    var isAc = BOOKING_AC_ROOMS.indexOf(room) !== -1;
+    var line = mbRoomRate(room, sel) * nights;
+    var acCtl = isAc
+      ? '<div class="bk-acseg bk-acseg-sm" role="group" aria-label="AC">' +
+          '<button type="button" class="bk-acseg-btn' + (sel.ac ? "" : " active") + '" data-room="' + room + '" data-ac="0">Non-AC</button>' +
+          '<button type="button" class="bk-acseg-btn' + (sel.ac ? " active" : "") + '" data-room="' + room + '" data-ac="1"><i class="fas fa-snowflake"></i> AC</button>' +
+        '</div>'
+      : '<span class="mb-sel-std">' + bookingRoomCat(room).tag + '</span>';
+    return '<div class="mb-sel-row">' +
+        '<span class="mb-sel-no">' + room + '</span>' + acCtl +
+        '<div class="mb-sel-stp">' +
+          '<button type="button" class="mb-g-dn" data-room="' + room + '" aria-label="Fewer guests">&minus;</button>' +
+          '<span class="mb-g-val">' + (sel.guests || 1) + '</span>' +
+          '<button type="button" class="mb-g-up" data-room="' + room + '" aria-label="More guests">+</button>' +
+          '<i class="fas fa-user" aria-hidden="true"></i>' +
+        '</div>' +
+        '<span class="mb-sel-line">₹' + line + '</span>' +
+        '<button type="button" class="mb-sel-x" data-room="' + room + '" aria-label="Remove room"><i class="fas fa-times"></i></button>' +
+      '</div>';
+  }).join("");
+
+  recalcMultiBookingTotals();
+}
+
+// Paint the seat-map from the cached availability (_mbAvailable) + current
+// selection — no network. Fetching happens in renderMultiBookingGrid().
+function paintMultiGrid() {
+  var grid = document.getElementById("mb-rooms-grid");
+  var hint = document.getElementById("mb-grid-hint");
+  if (!grid) return;
+
+  var all = mbAllRooms();
+  if (!all.length) all = Object.keys(_mbAvailable).sort(_mbRoomOrder);
+  var second = all.filter(function (r) { return String(r).length >= 3; });
+  var first = all.filter(function (r) { return String(r).length < 3; });
+
+  grid.className = "";
+  grid.innerHTML = "";
+  function section(label, rlist) {
+    if (!rlist.length) return;
+    var lab = document.createElement("div");
+    lab.className = "mb-floor-label";
+    lab.textContent = label + " · " + rlist.length + " rooms";
+    grid.appendChild(lab);
+    var map = document.createElement("div");
+    map.className = "mb-seatgrid";
+    rlist.forEach(function (room) {
+      room = String(room);
+      var booked = !_mbAvailable[room];
+      var isAc = BOOKING_AC_ROOMS.indexOf(room) !== -1;
+      var seld = !!_mbSelected[room];
+      var cat = bookingRoomCat(room);
+      var seat = document.createElement("div");
+      seat.className = "mb-seat cat-" + cat.key + (booked ? " booked" : (seld ? " sel" : ""));
+      if (!booked) seat.dataset.room = room;
+      var tag;
+      if (booked) {
+        var until = _mbBookedUntil[room];
+        if (until) { seat.dataset.sold = room; seat.title = "Booked till " + mbFmtDate(until); }
+        tag = '<span class="mb-seat-tag mb-seat-sold">Sold</span>';
+      } else if (isAc) {
+        // AC-capable room: tap the pill to toggle AC (its own click target).
+        var on = seld && _mbSelected[room].ac;
+        tag = '<button type="button" class="mb-seat-ac' + (on ? " on" : "") +
+              '" data-acroom="' + room + '"><i class="fas fa-snowflake"></i> AC</button>';
+      } else {
+        tag = '<span class="mb-seat-tag">' + cat.tag + '</span>';
+      }
+      seat.innerHTML = '<span class="mb-seat-no">' + room + '</span>' + tag;
+      map.appendChild(seat);
+    });
+    grid.appendChild(map);
+  }
+  section("Second floor", second);
+  section("First floor", first);
+  if (hint) hint.textContent = "— tap to select";
+  paintSelectedList();
+}
+
+// Fetch availability for the chosen dates, then paint the grid.
+async function renderMultiBookingGrid() {
+  var grid = document.getElementById("mb-rooms-grid");
+  var hint = document.getElementById("mb-grid-hint");
+  if (!grid) return;
+  var ci = document.getElementById("mb-check-in").value;
+  var co = document.getElementById("mb-check-out").value;
+  if (!ci || !co) {
+    grid.className = "mb-grid-empty";
+    grid.textContent = "Select dates to see rooms";
+    if (hint) hint.textContent = "— select dates first";
+    return;
+  }
+  grid.className = "mb-grid-empty";
+  grid.textContent = "Checking availability…";
+  try {
+    const res = await apiFetch("/check_availability", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ check_in_date: ci, check_out_date: co }),
+    });
+    const result = await res.json();
+    if (!result.success) {
+      showNotification(result.message || "Error checking availability", "error");
+      return;
+    }
+    _mbAvailable = {};
+    (result.available_rooms || []).forEach(function (r) { _mbAvailable[String(r)] = true; });
+    _mbBookedUntil = result.booked_until || {};
+    // Drop any selection that is no longer available for the new dates.
+    Object.keys(_mbSelected).forEach(function (r) { if (!_mbAvailable[r]) delete _mbSelected[r]; });
+    paintMultiGrid();
+  } catch (error) {
+    console.error("Error checking availability for multi-room booking:", error);
+    grid.className = "mb-grid-empty";
+    grid.textContent = "Couldn't load rooms — try again";
+  }
+}
+
+function mbGrandTotal() {
+  var nights = mbNights();
+  var total = 0;
+  Object.keys(_mbSelected).forEach(function (r) { total += mbRoomRate(r, _mbSelected[r]) * nights; });
+  return total;
+}
+
+function recalcMultiBookingTotals() {
+  var nights = mbNights();
+  var rooms = Object.keys(_mbSelected);
+  var total = 0, guests = 0;
+  rooms.forEach(function (r) {
+    total += mbRoomRate(r, _mbSelected[r]) * nights;
+    guests += _mbSelected[r].guests || 1;
+  });
+  var totalEl = document.getElementById("mb-grand-total");
+  var subEl = document.getElementById("mb-grand-sub");
+  if (totalEl) totalEl.textContent = "₹" + total;
+  if (subEl) {
+    subEl.textContent = rooms.length
+      ? rooms.length + " room" + (rooms.length > 1 ? "s" : "") + " · " +
+        guests + " guest" + (guests > 1 ? "s" : "") + " · " + nights + "N"
+      : "";
+  }
+  var adv = document.getElementById("mb-advance-total");
+  if (adv && (parseInt(adv.value, 10) || 0) > total) adv.value = total;
+  var due = Math.max(0, total - (parseInt(adv && adv.value, 10) || 0));
+  var rem = document.getElementById("mb-remaining-amount");
+  if (rem) rem.textContent = "₹" + due;
+  var foot = document.getElementById("mb-foot-summary");
+  if (foot) foot.textContent = rooms.length
+    ? rooms.length + " room" + (rooms.length > 1 ? "s" : "") + " · Total ₹" + total + " · Due ₹" + due
+    : "Tap rooms on the map to start";
+  mbDisarmConfirm();   // any change invalidates a pending confirm
+}
+
+// Create All Bookings is a two-tap confirm; this resets it to the first tap.
+function mbDisarmConfirm() {
+  _mbConfirmArmed = false;
+  var bar = document.getElementById("mb-confirm-bar");
+  if (bar) { bar.hidden = true; bar.textContent = ""; }
+  var btn = document.querySelector("#multi-booking-form button[type=submit]");
+  if (btn && !btn.disabled) btn.innerHTML = '<i class="fas fa-check"></i> Create All Bookings';
+}
+
 function openMultiBookingModal() {
   var modal = document.getElementById("multi-booking-modal");
   if (!modal) return;
 
   var form = document.getElementById("multi-booking-form");
   if (form) form.reset();
-  setMultiBookingSameGuestMode(false);
+
+  _mbSelected = {};
+  _mbAvailable = {};
 
   document.querySelectorAll("#multi-booking-form .payment-btn").forEach(function (btn) {
     btn.classList.remove("active");
@@ -1081,11 +1418,6 @@ function openMultiBookingModal() {
   var mbPaymentMethodInput = document.getElementById("mb-payment-method");
   if (mbPaymentMethodInput) mbPaymentMethodInput.value = "cash";
 
-  var container = document.getElementById("mb-rooms-container");
-  if (container) container.innerHTML = "";
-  addMultiBookingRoomRow();
-  addMultiBookingRoomRow();
-
   if (_mbPicker) _mbPicker.clear();
   var ci = document.getElementById("mb-check-in");
   var co = document.getElementById("mb-check-out");
@@ -1094,8 +1426,13 @@ function openMultiBookingModal() {
 
   var timeInput = document.getElementById("mb-check-in-time");
   if (timeInput) timeInput.value = "14:00";
+  bindTimeButton("mb-check-in-time-btn", "mb-check-in-time", "14:00");
 
-  updateMultiBookingSummary();
+  var advTotal = document.getElementById("mb-advance-total");
+  if (advTotal) advTotal.value = 0;
+
+  renderMultiBookingGrid();   // shows the "select dates first" placeholder
+  recalcMultiBookingTotals();
   syncBookingModeButtons("multi");
   modal.classList.add("show");
 }
@@ -1130,71 +1467,68 @@ async function submitMultiBooking(event) {
     return;
   }
 
-  var rows = document.querySelectorAll("#mb-rooms-container .mb-room-row");
-  if (rows.length < 2) {
-    showNotification("Add at least 2 rooms — for a single room, use the regular New Booking form", "error");
+  var selectedRooms = Object.keys(_mbSelected).sort(_mbRoomOrder);
+  if (selectedRooms.length < 2) {
+    showNotification("Tap at least 2 rooms — for a single room, use the New Booking form", "error");
     return;
   }
 
-  var sameGuestToggle = document.getElementById("mb-same-guest-toggle");
-  var useSameGuest = !!(sameGuestToggle && sameGuestToggle.checked);
   var sharedGuestName = document.getElementById("mb-shared-guest-name").value.trim();
   var sharedGuestMobile = cleanMobile(document.getElementById("mb-shared-guest-mobile").value);
-
-  if (useSameGuest) {
-    if (!sharedGuestName || !sharedGuestMobile) {
-      showNotification("Enter the shared guest's name and mobile", "error");
-      return;
-    }
-    if (!/^[0-9]{10}$/.test(sharedGuestMobile)) {
-      showNotification("Shared guest mobile must be 10 digits", "error");
-      return;
-    }
+  if (!sharedGuestName || !sharedGuestMobile) {
+    showNotification("Enter the guest name and mobile", "error");
+    return;
+  }
+  if (!/^[0-9]{10}$/.test(sharedGuestMobile)) {
+    showNotification("Mobile must be 10 digits", "error");
+    return;
   }
 
-  var roomsPayload = [];
-  var seenRooms = {};
-  for (var i = 0; i < rows.length; i++) {
-    var row = rows[i];
-    var room = row.querySelector(".mb-room-select").value;
-    var guestName = useSameGuest ? sharedGuestName : row.querySelector(".mb-guest-name").value.trim();
-    var guestMobile = useSameGuest ? sharedGuestMobile : cleanMobile(row.querySelector(".mb-guest-mobile").value);
-    var totalAmount = parseInt(row.querySelector(".mb-total").value || 0);
-    var advance = parseInt(row.querySelector(".mb-advance").value || 0);
-    var rate = parseInt(row.querySelector(".mb-rate").value || 0) || null;
-    var guestCount = parseInt(row.querySelector(".mb-guest-count").value || 1);
+  // Advance splits across rooms top-first (200s first), same as before.
+  var nights = Math.round((checkOut.getTime() - checkIn.getTime()) / 86400000);
+  var advancePool = parseInt(document.getElementById("mb-advance-total").value || 0, 10) || 0;
 
-    if (!room || !guestName || !guestMobile || !totalAmount) {
-      showNotification("Room #" + (i + 1) + ": fill in room, guest name, mobile and total amount", "error");
-      return;
+  // Two-tap confirm: first tap shows the summary, second tap creates.
+  if (!_mbConfirmArmed) {
+    var gTotal = mbGrandTotal();
+    var gDue = Math.max(0, gTotal - advancePool);
+    var bar = document.getElementById("mb-confirm-bar");
+    if (bar) {
+      bar.hidden = false;
+      bar.textContent = selectedRooms.length + " rooms · " + mbFmtDate(checkInDate) + "→" + mbFmtDate(checkOutDate) +
+        " · ₹" + gTotal + " (₹" + advancePool + " advance, ₹" + gDue + " due) · " +
+        (paymentMethod === "online" ? "Online" : "Cash");
     }
-    if (!/^[0-9]{10}$/.test(guestMobile)) {
-      showNotification("Room #" + (i + 1) + ": mobile must be 10 digits", "error");
-      return;
-    }
-    if (advance > totalAmount) {
-      showNotification("Room " + room + ": advance can't exceed the total amount", "error");
-      return;
-    }
-    if (seenRooms[room]) {
-      showNotification("Room " + room + " is selected more than once", "error");
-      return;
-    }
-    seenRooms[room] = true;
+    var armBtn = event.target.querySelector("button[type=submit]");
+    if (armBtn) armBtn.innerHTML = '<i class="fas fa-check-double"></i> Confirm &amp; Create ₹' + gTotal;
+    _mbConfirmArmed = true;
+    return;
+  }
+  _mbConfirmArmed = false;
+  var confBar = document.getElementById("mb-confirm-bar");
+  if (confBar) confBar.hidden = true;
 
-    roomsPayload.push({
+  var roomsPayload = selectedRooms.map(function (room) {
+    var sel = _mbSelected[room];
+    var guests = sel.guests || 1;
+    var rate = mbRoomRate(room, sel);
+    var total = rate * nights;
+    var share = Math.max(0, Math.min(advancePool, total));
+    advancePool -= share;
+    return {
       room: room,
-      guest_name: guestName,
-      guest_mobile: guestMobile,
-      guest_count: guestCount,
+      guest_name: sharedGuestName,
+      guest_mobile: sharedGuestMobile,
+      guest_count: guests,
       rate_per_night: rate,
-      total_amount: totalAmount,
-      advance: advance,
-    });
-  }
+      total_amount: total,
+      advance: share,
+      is_ac: !!(BOOKING_AC_ROOMS.indexOf(String(room)) !== -1 && sel.ac),
+    };
+  });
 
   var submitBtn = event.target.querySelector("button[type=submit]");
-  var originalContent = submitBtn ? submitBtn.innerHTML : "";
+  var originalContent = '<i class="fas fa-check"></i> Create All Bookings';
   if (submitBtn) {
     submitBtn.disabled = true;
     submitBtn.innerHTML = '<span class="loader" style="width: 20px; height: 20px;"></span> Processing...';
@@ -2041,7 +2375,13 @@ async function checkAvailability() {
   const checkOutDate = document.getElementById("booking-check-out").value;
   const roomSelect = document.getElementById("booking-room");
 
-  if (!checkInDate || !checkOutDate || !roomSelect) return;
+  if (!roomSelect) return;
+  if (!checkInDate || !checkOutDate) {
+    // No dates yet → rooms stay locked (they depend on the dates).
+    roomSelect.innerHTML = '<option value="">Select dates first</option>';
+    roomSelect.disabled = true;
+    return;
+  }
 
   try {
     // Show loading indicator
@@ -2075,34 +2415,19 @@ async function checkAvailability() {
       } else {
         roomSelect.innerHTML = '<option value="">Select a room</option>';
 
-        // Group rooms by floor
+        // Group by floor: 3-digit rooms (200–228) are second floor, 1–27 first.
         const firstFloor = availableRooms.filter(
-          (room) => !room.startsWith("2"),
+          (room) => String(room).length < 3,
         );
-        const secondFloor = availableRooms.filter((room) =>
-          room.startsWith("2"),
+        const secondFloor = availableRooms.filter(
+          (room) => String(room).length >= 3,
         );
 
         // Sort rooms numerically within each floor
         firstFloor.sort((a, b) => parseInt(a) - parseInt(b));
         secondFloor.sort((a, b) => parseInt(a) - parseInt(b));
 
-        // Add first floor rooms
-        if (firstFloor.length > 0) {
-          const firstFloorGroup = document.createElement("optgroup");
-          firstFloorGroup.label = "First Floor";
-
-          firstFloor.forEach((room) => {
-            const option = document.createElement("option");
-            option.value = room;
-            option.textContent = `Room ${room}`;
-            firstFloorGroup.appendChild(option);
-          });
-
-          roomSelect.appendChild(firstFloorGroup);
-        }
-
-        // Add second floor rooms
+        // Second-floor rooms (200s) first — they're booked far more often.
         if (secondFloor.length > 0) {
           const secondFloorGroup = document.createElement("optgroup");
           secondFloorGroup.label = "Second Floor";
@@ -2117,7 +2442,22 @@ async function checkAvailability() {
           roomSelect.appendChild(secondFloorGroup);
         }
 
-        // Styled, searchable dropdown + auto-calculate price once populated
+        if (firstFloor.length > 0) {
+          const firstFloorGroup = document.createElement("optgroup");
+          firstFloorGroup.label = "First Floor";
+
+          firstFloor.forEach((room) => {
+            const option = document.createElement("option");
+            option.value = room;
+            option.textContent = `Room ${room}`;
+            firstFloorGroup.appendChild(option);
+          });
+
+          roomSelect.appendChild(firstFloorGroup);
+        }
+
+        // Rooms loaded → unlock the control and auto-calculate price.
+        roomSelect.disabled = false;
         _enhanceRoomSelect(roomSelect);
         updateBookingPriceCalc();
 
@@ -2163,28 +2503,29 @@ function showNewBookingModal() {
   const form = document.getElementById("booking-form");
   if (form) form.reset();
 
-  // Reset room select
+  // Reset room select — locked until the user picks dates (rooms depend on them).
   const roomSelect = document.getElementById("booking-room");
-  if (roomSelect)
-    roomSelect.innerHTML =
-      '<option value="">Select dates to check availability</option>';
+  if (roomSelect) {
+    roomSelect.innerHTML = '<option value="">Select dates first</option>';
+    roomSelect.disabled = true;
+    // Re-render the styled dropdown so it doesn't keep showing a stale room.
+    _enhanceRoomSelect(roomSelect);
+  }
 
-  // Set default dates (today and tomorrow)
-  const today = new Date();
-  const tomorrow = new Date();
-  tomorrow.setDate(today.getDate() + 1);
-
+  // Dates start empty: the operator picks them first, which unlocks the room
+  // list, which reveals the rest of the form.
   const checkInDate = document.getElementById("booking-check-in");
   const checkOutDate = document.getElementById("booking-check-out");
-
-  if (checkInDate) checkInDate.value = today.toISOString().split("T")[0];
-  if (checkOutDate) checkOutDate.value = tomorrow.toISOString().split("T")[0];
+  if (checkInDate) checkInDate.value = "";
+  if (checkOutDate) checkOutDate.value = "";
+  if (window.bookingDatePicker) window.bookingDatePicker.clear();
 
   // Set default check-in time to 2:00 PM
   const checkInTimeInput = document.getElementById("booking-check-in-time");
   if (checkInTimeInput) {
     checkInTimeInput.value = "14:00"; // 2:00 PM
   }
+  bindTimeButton("booking-check-in-time-btn", "booking-check-in-time", "14:00");
 
   // Reset payment method
   document.querySelectorAll("#booking-form .payment-btn").forEach((btn) => {
@@ -2212,8 +2553,8 @@ function showNewBookingModal() {
     bookingSourceEl.dispatchEvent(new Event("change"));
   }
 
-  // Check availability for default dates
-  checkAvailability();
+  // Keep the payment/notes block hidden until a room is picked.
+  setBookingDetailVisible(false);
 
   // Show modal
   syncBookingModeButtons("single");
@@ -3402,33 +3743,15 @@ async function updateRoomOptions(currentRoom, checkInDate, checkOutDate) {
       } else {
         roomSelect.innerHTML = "";
 
-        // Group rooms by floor
+        // Group by floor: 3-digit rooms (200–228) are second floor, 1–27 first.
         const firstFloor = availableRooms.filter(
-          (room) => !room.startsWith("2"),
+          (room) => String(room).length < 3,
         );
-        const secondFloor = availableRooms.filter((room) =>
-          room.startsWith("2"),
+        const secondFloor = availableRooms.filter(
+          (room) => String(room).length >= 3,
         );
 
-        // Add first floor rooms
-        if (firstFloor.length > 0) {
-          const firstFloorGroup = document.createElement("optgroup");
-          firstFloorGroup.label = "First Floor";
-
-          firstFloor.forEach((room) => {
-            const option = document.createElement("option");
-            option.value = room;
-            option.textContent = `Room ${room}`;
-            if (room === currentRoom) {
-              option.selected = true;
-            }
-            firstFloorGroup.appendChild(option);
-          });
-
-          roomSelect.appendChild(firstFloorGroup);
-        }
-
-        // Add second floor rooms
+        // Second-floor rooms (200s) first — they're booked far more often.
         if (secondFloor.length > 0) {
           const secondFloorGroup = document.createElement("optgroup");
           secondFloorGroup.label = "Second Floor";
@@ -3444,6 +3767,23 @@ async function updateRoomOptions(currentRoom, checkInDate, checkOutDate) {
           });
 
           roomSelect.appendChild(secondFloorGroup);
+        }
+
+        if (firstFloor.length > 0) {
+          const firstFloorGroup = document.createElement("optgroup");
+          firstFloorGroup.label = "First Floor";
+
+          firstFloor.forEach((room) => {
+            const option = document.createElement("option");
+            option.value = room;
+            option.textContent = `Room ${room}`;
+            if (room === currentRoom) {
+              option.selected = true;
+            }
+            firstFloorGroup.appendChild(option);
+          });
+
+          roomSelect.appendChild(firstFloorGroup);
         }
       }
     } else {
@@ -4099,6 +4439,7 @@ function showNewBookingModalForDate(dateStr) {
   if (checkInTimeInput) {
     checkInTimeInput.value = "14:00"; // 2:00 PM
   }
+  bindTimeButton("booking-check-in-time-btn", "booking-check-in-time", "14:00");
 
   // Reset room select
   const roomSelect = document.getElementById("booking-room");
@@ -4124,7 +4465,9 @@ function showNewBookingModalForDate(dateStr) {
 
   uploadedPhotoUrl = null;
 
-  // Check availability for the selected date
+  // Dates come from the calendar click → load rooms; keep the rest hidden
+  // until a room is picked.
+  setBookingDetailVisible(false);
   checkAvailability();
 
   // Show modal
@@ -5910,24 +6253,25 @@ function openClockPicker(initial, onDone) {
   const h24 = m0 ? +m0[1] : 19;
   const st = { mode: "h", ampm: h24 >= 12 ? "PM" : "AM", h12: (h24 % 12) || 12, min: m0 ? +m0[2] : 0 };
   const pad = (n) => String(n).padStart(2, "0");
-  const GOLD = "#c9a46a", D = 220, R = 84, C = 110;
+  // ERP palette: cobalt-blue accent on a light card (matches the rest of the UI).
+  const ACC = "#2563eb", D = 220, R = 84, C = 110;
 
   const ov = document.createElement("div");
-  ov.style.cssText = "position:fixed;inset:0;background:rgba(15,23,42,.6);z-index:5000;display:flex;align-items:center;justify-content:center;padding:16px;";
+  ov.style.cssText = "position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:5000;display:flex;align-items:center;justify-content:center;padding:16px;";
   ov.innerHTML =
-    '<div style="background:#0f1722;color:#fff;border-radius:16px;padding:18px;width:300px;max-width:100%;box-shadow:0 24px 60px rgba(0,0,0,.5);font-family:inherit;">' +
+    '<div style="background:#fff;color:#1e293b;border-radius:16px;padding:18px;width:300px;max-width:100%;box-shadow:0 24px 60px rgba(15,23,42,.35);font-family:inherit;">' +
       '<div style="display:flex;align-items:flex-start;gap:12px;justify-content:center;margin-bottom:14px;">' +
-        '<div style="display:flex;align-items:baseline;gap:3px;font-size:2.2rem;font-weight:600;">' +
-          '<span id="cp-h" style="cursor:pointer;padding:1px 6px;border-radius:7px;"></span><span>:</span>' +
-          '<span id="cp-m" style="cursor:pointer;padding:1px 6px;border-radius:7px;"></span>' +
+        '<div style="display:flex;align-items:baseline;gap:3px;font-size:2.2rem;font-weight:700;">' +
+          '<span id="cp-h" style="cursor:pointer;padding:1px 8px;border-radius:8px;"></span><span style="color:#94a3b8;">:</span>' +
+          '<span id="cp-m" style="cursor:pointer;padding:1px 8px;border-radius:8px;"></span>' +
         '</div>' +
         '<div style="display:flex;flex-direction:column;gap:4px;font-size:.78rem;font-weight:700;">' +
-          '<button type="button" id="cp-am" style="border:1px solid #334155;border-radius:6px;padding:3px 9px;cursor:pointer;background:transparent;color:#cbd5e1;">AM</button>' +
-          '<button type="button" id="cp-pm" style="border:1px solid #334155;border-radius:6px;padding:3px 9px;cursor:pointer;background:transparent;color:#cbd5e1;">PM</button>' +
+          '<button type="button" id="cp-am" style="border:1px solid #cbd5e1;border-radius:6px;padding:3px 9px;cursor:pointer;background:transparent;color:#475569;">AM</button>' +
+          '<button type="button" id="cp-pm" style="border:1px solid #cbd5e1;border-radius:6px;padding:3px 9px;cursor:pointer;background:transparent;color:#475569;">PM</button>' +
         '</div>' +
       '</div>' +
-      '<div id="cp-face" style="position:relative;width:220px;height:220px;margin:0 auto;border-radius:50%;background:#152033;"></div>' +
-      '<button type="button" id="cp-done" style="width:100%;margin-top:16px;background:#f1efe8;color:#1e293b;border:0;border-radius:10px;padding:12px;font-weight:700;font-size:.95rem;cursor:pointer;">Done</button>' +
+      '<div id="cp-face" style="position:relative;width:220px;height:220px;margin:0 auto;border-radius:50%;background:#eef2ff;"></div>' +
+      '<button type="button" id="cp-done" style="width:100%;margin-top:16px;background:#2563eb;color:#fff;border:0;border-radius:10px;padding:12px;font-weight:700;font-size:.95rem;cursor:pointer;">Done</button>' +
     '</div>';
   document.body.appendChild(ov);
   const close = () => ov.remove();
@@ -5939,24 +6283,24 @@ function openClockPicker(initial, onDone) {
   function render() {
     const hEl = ov.querySelector("#cp-h"), mEl = ov.querySelector("#cp-m");
     hEl.textContent = st.h12; mEl.textContent = pad(st.min);
-    hEl.style.background = st.mode === "h" ? GOLD : "transparent"; hEl.style.color = st.mode === "h" ? "#1e293b" : "#fff";
-    mEl.style.background = st.mode === "m" ? GOLD : "transparent"; mEl.style.color = st.mode === "m" ? "#1e293b" : "#fff";
+    hEl.style.background = st.mode === "h" ? ACC : "transparent"; hEl.style.color = st.mode === "h" ? "#fff" : "#1e293b";
+    mEl.style.background = st.mode === "m" ? ACC : "transparent"; mEl.style.color = st.mode === "m" ? "#fff" : "#1e293b";
     const amEl = ov.querySelector("#cp-am"), pmEl = ov.querySelector("#cp-pm");
-    amEl.style.background = st.ampm === "AM" ? GOLD : "transparent"; amEl.style.color = st.ampm === "AM" ? "#1e293b" : "#cbd5e1";
-    pmEl.style.background = st.ampm === "PM" ? GOLD : "transparent"; pmEl.style.color = st.ampm === "PM" ? "#1e293b" : "#cbd5e1";
+    amEl.style.background = st.ampm === "AM" ? ACC : "transparent"; amEl.style.color = st.ampm === "AM" ? "#fff" : "#475569"; amEl.style.borderColor = st.ampm === "AM" ? ACC : "#cbd5e1";
+    pmEl.style.background = st.ampm === "PM" ? ACC : "transparent"; pmEl.style.color = st.ampm === "PM" ? "#fff" : "#475569"; pmEl.style.borderColor = st.ampm === "PM" ? ACC : "#cbd5e1";
     const hours = st.mode === "h";
     const selIdx = hours ? st.h12 : st.min / 5;
     let html = '<svg width="' + D + '" height="' + D + '" style="position:absolute;inset:0;pointer-events:none;">' +
-      '<line x1="' + C + '" y1="' + C + '" x2="' + px(selIdx) + '" y2="' + py(selIdx) + '" stroke="' + GOLD + '" stroke-width="2"/>' +
-      '<circle cx="' + C + '" cy="' + C + '" r="3" fill="' + GOLD + '"/>' +
-      '<circle cx="' + px(selIdx) + '" cy="' + py(selIdx) + '" r="18" fill="' + GOLD + '"/></svg>';
+      '<line x1="' + C + '" y1="' + C + '" x2="' + px(selIdx) + '" y2="' + py(selIdx) + '" stroke="' + ACC + '" stroke-width="2"/>' +
+      '<circle cx="' + C + '" cy="' + C + '" r="3" fill="' + ACC + '"/>' +
+      '<circle cx="' + px(selIdx) + '" cy="' + py(selIdx) + '" r="18" fill="' + ACC + '"/></svg>';
     for (let k = 0; k < 12; k++) {
       const idx = hours ? k + 1 : k;
       const val = hours ? k + 1 : k * 5;
       const sel = hours ? (val === st.h12) : (val === st.min);
       html += '<div data-val="' + val + '" style="position:absolute;width:34px;height:34px;left:' + (px(idx) - 17) + 'px;top:' + (py(idx) - 17) +
         'px;display:flex;align-items:center;justify-content:center;border-radius:50%;cursor:pointer;font-size:.95rem;font-weight:600;z-index:1;color:' +
-        (sel ? "#1e293b" : "#e2e8f0") + ';">' + (hours ? val : pad(val)) + "</div>";
+        (sel ? "#fff" : "#334155") + ';">' + (hours ? val : pad(val)) + "</div>";
     }
     face.innerHTML = html;
     face.querySelectorAll("[data-val]").forEach((el) => el.addEventListener("click", () => {
@@ -5973,6 +6317,26 @@ function openClockPicker(initial, onDone) {
     onDone(pad((st.h12 % 12) + (st.ampm === "PM" ? 12 : 0)) + ":" + pad(st.min)); close();
   });
   render();
+}
+
+// Wire a "clock button + hidden input" pair to the shared analog picker.
+// The button shows the 12h label; the hidden input holds "HH:MM" (24h) that the
+// submit handlers already read. Idempotent — safe to call on every modal open.
+function bindTimeButton(btnId, hiddenId, def) {
+  const btn = document.getElementById(btnId);
+  const hid = document.getElementById(hiddenId);
+  if (!btn || !hid) return;
+  if (def && !hid.value) hid.value = def;
+  const paint = () => {
+    const lbl = btn.querySelector(".bk-time-label");
+    if (lbl) lbl.textContent = hid.value ? _fmt12(hid.value) : "Set time";
+  };
+  paint();
+  if (btn.dataset.bound) return;
+  btn.dataset.bound = "1";
+  btn.addEventListener("click", () => {
+    openClockPicker(hid.value || def || "", (v) => { hid.value = v; paint(); });
+  });
 }
 
 // Toggle the editor between read-only (tap-to-call) and edit (inputs) mode.

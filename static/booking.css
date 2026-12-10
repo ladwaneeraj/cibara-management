@@ -1757,3 +1757,102 @@
   width: 8px; height: 8px; border-radius: 999px; background: #ef4444;
   box-shadow: 0 0 0 2px #fff;
 }
+
+/* ── Redesigned booking: clock-trigger time button + multi-room card grid ── */
+.bk-time-btn {
+  display: flex; align-items: center; gap: 0.4rem; width: 100%;
+  text-align: left; cursor: pointer; background: #fff;
+}
+.bk-time-btn .bk-time-label { font-weight: 600; color: #1e293b; }
+.bk-time-btn .fa-clock { color: #94a3b8; }
+
+/* Each room becomes a self-contained card; the container lays them out in a
+   responsive grid (2-up on desktop, 1-up on narrow screens). */
+#mb-rooms-container {
+  display: grid; gap: 12px; margin-bottom: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+}
+.mb-room-row {
+  border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px; background: #fff;
+}
+.mb-room-row-head {
+  display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;
+}
+.mb-room-badge {
+  font-size: 0.78rem; font-weight: 700; color: #1d4ed8;
+  background: #eef2ff; border-radius: 999px; padding: 3px 10px;
+}
+.mb-remove-room-btn {
+  border: 0; background: transparent; color: #94a3b8; cursor: pointer; font-size: 0.95rem;
+}
+.mb-remove-room-btn:hover { color: #e11d48; }
+.mb-card-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.mb-room-row.mb-same-guest .mb-room-guest-fields { display: none; }
+.mb-advance-wrap .mb-advance-hint { font-weight: 400; color: #94a3b8; font-size: 0.75rem; }
+
+/* Single-form occupancy hint (tinted chip under the room select) */
+.bk-occ-hint {
+  margin-top: 6px; font-size: 0.76rem; color: #475569; font-weight: 500;
+  display: flex; align-items: center; gap: 6px;
+  background: #eff3ff; border-radius: 8px; padding: 0.32rem 0.55rem;
+}
+.bk-occ-hint i { color: var(--primary, #4361ee); }
+
+/* "auto" badge on the Rate / night label */
+.bk-auto-badge {
+  margin-left: 6px; font-size: 0.6rem; font-weight: 700; letter-spacing: 0.3px;
+  text-transform: uppercase; color: var(--primary, #4361ee); background: #e8edff;
+  border-radius: 999px; padding: 1px 7px; vertical-align: middle;
+}
+.bk-auto-badge i { font-size: 0.58rem; }
+
+/* ₹-prefixed amount fields + optional ×N suffix. Left/right padding is
+   re-asserted at ID specificity in index.html (the ID-scoped .form-control
+   base otherwise wins); here we only place the glyphs. */
+.bk-amt { position: relative; display: flex; align-items: center; }
+.bk-amt .bk-amt-cur {
+  position: absolute; left: 0.65rem; color: #64748b; font-size: 0.9rem;
+  font-weight: 600; pointer-events: none;
+}
+.bk-amt .form-control { width: 100%; }
+.bk-amt .bk-amt-suffix {
+  position: absolute; right: 0.65rem; font-size: 0.74rem; color: #94a3b8;
+  white-space: nowrap; pointer-events: none;
+}
+
+/* ± guest stepper */
+.bk-stepper {
+  display: flex; align-items: stretch; height: 44px; background: #fff;
+  border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden;
+}
+.bk-stepper button {
+  width: 44px; flex: 0 0 auto; border: 0; background: #f1f5f9; color: #475569;
+  font-size: 1.3rem; line-height: 1; cursor: pointer; transition: background .15s, color .15s;
+}
+.bk-stepper button:active { background: #e2e8f0; }
+.bk-stepper button:hover { background: #e8edff; color: var(--primary, #4361ee); }
+.bk-stepper .bk-step-input {
+  flex: 1; min-width: 0; border: 0; border-radius: 0; height: 100%;
+  text-align: center; background: #fff; font-size: 0.95rem; font-weight: 600;
+  color: #0f172a; box-shadow: none; -moz-appearance: textfield;
+}
+.bk-stepper .bk-step-input:focus { outline: none; box-shadow: none; }
+.bk-stepper .bk-step-input::-webkit-outer-spin-button,
+.bk-stepper .bk-step-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+
+/* Big computed Total + subtext */
+.bk-total-big { font-size: 1.75rem; font-weight: 800; color: #0f172a; line-height: 1.05; letter-spacing: -0.02em; }
+.bk-total-sub { font-size: 0.72rem; color: #94a3b8; margin-top: 2px; }
+
+/* Remaining as a green pill */
+.bk-remaining-pill {
+  display: flex; align-items: center; justify-content: space-between;
+  background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 10px; padding: 0.55rem 0.85rem;
+}
+.bk-remaining-pill > span:first-child { color: #047857; font-weight: 600; font-size: 0.85rem; }
+.bk-remaining { color: #047857; font-weight: 800; font-size: 1.1rem; }
+.form-value.bk-remaining { color: #047857; }
+
+/* Clock trigger chevron */
+.bk-time-btn { justify-content: flex-start; }
+.bk-time-chev { margin-left: auto; color: #94a3b8; font-size: 0.8rem; }

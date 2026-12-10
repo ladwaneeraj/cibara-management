@@ -22,8 +22,6 @@ def _legacy_price(room, guests):
     if cat == "premium":
         return 1200 + max(0, g - 2) * 300
     if cat == "regular":
-        if key in ("220", "221", "222"):
-            return 700 + max(0, g - 1) * 300
         return 450 if g == 1 else 700 + max(0, g - 2) * 300
     if cat == "deluxe":
         return 900 + max(0, g - 2) * 300
@@ -48,7 +46,7 @@ def test_defaults_match_legacy_prices_exactly(monkeypatch):
 def test_room_base_price_delegates_and_matches(monkeypatch):
     monkeypatch.setattr(ps, "get_pricing", lambda when=None: ps.DEFAULT_PRICING)
     assert config.room_base_price("201", 3) == _legacy_price("201", 3)   # premium
-    assert config.room_base_price("221", 4) == _legacy_price("221", 4)   # regular-plus
+    assert config.room_base_price("221", 4) == _legacy_price("221", 4)   # regular
     assert config.room_base_price("1", 2) == 250                          # single flat
 
 
@@ -62,8 +60,9 @@ def test_edited_base_price_takes_effect(monkeypatch):
     assert ps.price_for("223", 2) == 900             # deluxe untouched
 
 
-def test_regular_plus_is_separate_category():
-    assert ps.category_of("221") == "regular-plus"
+def test_220_222_are_plain_regular():
+    for key in ("220", "221", "222"):
+        assert ps.category_of(key) == "regular"
     assert ps.category_of("208") == config.room_category("208")  # unchanged
 
 

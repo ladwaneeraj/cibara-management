@@ -10,7 +10,7 @@
     {
       "name": "prod-local",
       "runtimeExecutable": ".venv/Scripts/python.exe",
-      "runtimeArgs": ["-c", "import os,sys,secrets; os.environ['CIBARA_ENV']='PROD'; os.environ.setdefault('JWT_SECRET', secrets.token_urlsafe(48)); sys.path.insert(0,'backend'); sys.path.insert(0,'.'); import uvicorn; uvicorn.run('cibara_api.main:app', host='127.0.0.1', port=8080)"],
+      "runtimeArgs": ["-c", "import os,sys,secrets; os.environ['CIBARA_ENV']='PROD'; os.environ.setdefault('FIREBASE_KEY_FILE','cibara-software-Prod.json'); os.environ.setdefault('JWT_SECRET', secrets.token_urlsafe(48)); sys.path.insert(0,'backend'); sys.path.insert(0,'.'); import uvicorn; uvicorn.run('cibara_api.main:app', host='127.0.0.1', port=8080)"],
       "port": 8080
     }
   ]

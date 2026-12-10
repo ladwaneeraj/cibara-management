@@ -115,9 +115,16 @@ function initializeAnalytics() {
   const startDateInput = document.getElementById("report-start-date");
   const endDateInput = document.getElementById("report-end-date");
 
+  // #report-start-date / #report-end-date are now hidden inputs (the visible
+  // control is the single flatpickr range), so set .value as YYYY-MM-DD rather
+  // than .valueAsDate (which only works on <input type="date">).
   if (startDateInput && endDateInput) {
-    startDateInput.valueAsDate = startOfMonth;
-    endDateInput.valueAsDate = today;
+    const ymd = (d) =>
+      d.getFullYear() + "-" +
+      String(d.getMonth() + 1).padStart(2, "0") + "-" +
+      String(d.getDate()).padStart(2, "0");
+    startDateInput.value = ymd(startOfMonth);
+    endDateInput.value = ymd(today);
   }
 
   // Initialize analytics view with empty chart containers
@@ -605,9 +612,11 @@ function patchRegisterTiles(data) {
   const vp   = (data.kpi_comparison && data.kpi_comparison.vs_prior) || {};
   const footfall = (g.new || 0) + (g.returning || 0) + (g.unidentified || 0);
 
+  // Occupancy counts everything a room was used for (nights + day-use + every
+  // re-let). Just the % and the vs-prev delta — no breakdown line.
   const occColor = occ.occupancy_over_100 ? "#dc2626" : "";
   set("hero-occ", `<span style="color:${occColor}">${occ.occupancy_pct || 0}%</span>`,
-      `${(occ.occupied_room_nights || 0).toLocaleString("en-IN")} of ${(occ.available_room_nights || 0).toLocaleString("en-IN")} nights ${anDeltaBadge(vp.occupancy_pct, "pts")}`);
+      `${anDeltaBadge(vp.occupancy_pct, "pts")}`);
   set("hero-adr", fmt(occ.adr), `per occupied night ${anDeltaBadge(vp.adr, "pct")}`);
   set("hero-revpar", fmt(occ.revpar), `per available night ${anDeltaBadge(vp.revpar, "pct")}`);
   set("hero-outstanding", fmt(out.total),
@@ -1875,11 +1884,20 @@ function initializeAnalyticsView() {
       .an-section-t{font-size:.8rem;font-weight:800;letter-spacing:.8px;text-transform:uppercase;color:var(--an-ink)}
       .an-section-s{font-size:.76rem;color:var(--an-muted)}
       .an-section-rule{flex:1;height:1px;background:var(--an-line)}
-      .hero-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:.7rem}
+      .hero-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:.6rem}
       @media(max-width:1100px){.hero-grid{grid-template-columns:repeat(2,1fr)}}
-      @media(max-width:560px){.hero-grid{grid-template-columns:1fr}}
+      /* Stay 2-up on phones (was 1-up) and tighten the tiles so the whole
+         KPI strip fits in roughly one screen instead of a long scroll. */
+      @media(max-width:560px){
+        .hero-grid{grid-template-columns:repeat(2,1fr);gap:.5rem}
+        .hero-tile{padding:.6rem .65rem}
+        .hero-ic{top:.55rem;right:.6rem;font-size:.85rem}
+        .hero-lbl{font-size:.62rem}
+        .hero-val{font-size:1.15rem;margin-top:.1rem}
+        .hero-meta{font-size:.66rem;margin-top:.2rem;gap:.25rem}
+      }
       .hero-tile{position:relative;background:#fff;border:1px solid var(--an-line);border-radius:12px;
-        padding:.85rem .95rem .8rem;box-shadow:0 1px 2px rgba(16,24,40,.04);overflow:hidden}
+        padding:.8rem .9rem .75rem;box-shadow:0 1px 2px rgba(16,24,40,.04);overflow:hidden}
       .hero-tile::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--accent)}
       .hero-ic{position:absolute;top:.8rem;right:.85rem;color:var(--accent);opacity:.9;font-size:1rem}
       .hero-lbl{font-size:.72rem;font-weight:600;letter-spacing:.3px;color:var(--an-muted);text-transform:uppercase}
@@ -3086,16 +3104,45 @@ function initializeDatePresets() {
       const endInput = document.getElementById("report-end-date");
       if (startInput) startInput.value = fmt(startDate);
       if (endInput) endInput.value = fmt(endDate);
+      // Reflect the preset in the single range picker without re-firing onChange.
+      if (window._reportPicker) window._reportPicker.setDate([startDate, endDate], false);
     });
   });
 
-  // Clear "active" preset when user manually changes dates
-  const dateInputs = document.querySelectorAll("#report-start-date, #report-end-date");
-  dateInputs.forEach((input) => {
-    input.addEventListener("change", () => {
-      presetBtns.forEach((b) => b.classList.remove("active"));
+  // One range picker drives the hidden #report-start-date / #report-end-date
+  // inputs the rest of the report code reads. Mirrors the booking form's
+  // flatpickr range (DRY). The hidden inputs already hold the default month
+  // (set in initializeAnalytics), so seed the picker from them.
+  const rangeInput = document.getElementById("report-date-range");
+  if (rangeInput && window.flatpickr) {
+    const toYMD = (d) =>
+      d.getFullYear() + "-" +
+      String(d.getMonth() + 1).padStart(2, "0") + "-" +
+      String(d.getDate()).padStart(2, "0");
+    // Parse the hidden inputs' YYYY-MM-DD into Date objects — passing the raw
+    // strings makes flatpickr misread them against dateFormat ("d M Y").
+    const fromYMD = (s) => {
+      const p = (s || "").split("-").map(Number);
+      return p.length === 3 ? new Date(p[0], p[1] - 1, p[2]) : null;
+    };
+    window._reportPicker = flatpickr(rangeInput, {
+      mode: "range",
+      dateFormat: "d M Y",
+      disableMobile: true,
+      defaultDate: [
+        fromYMD(document.getElementById("report-start-date")?.value),
+        fromYMD(document.getElementById("report-end-date")?.value),
+      ].filter(Boolean),
+      onChange: function (sel) {
+        const s = document.getElementById("report-start-date");
+        const e = document.getElementById("report-end-date");
+        if (sel.length >= 1 && s) s.value = toYMD(sel[0]);
+        if (sel.length === 2 && e) e.value = toYMD(sel[1]);
+        // A manual pick means no preset is active.
+        presetBtns.forEach((b) => b.classList.remove("active"));
+      },
     });
-  });
+  }
 }
 
 // Initialize Analytics on document load

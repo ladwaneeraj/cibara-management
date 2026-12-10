@@ -70,14 +70,7 @@
       href="https://cdnjs.cloudflare.com/ajax/libs/flatpickr/4.6.13/flatpickr.min.css"
     />
     <style>
-      /* ── AC toggle slider ── */
-      #booking-ac-toggle:checked + #booking-ac-slider { background: #0ea5e9; }
-      #booking-ac-toggle:checked + #booking-ac-slider:before { transform: translateX(18px); }
-      #booking-ac-slider:before {
-        position: absolute; content: ""; height: 16px; width: 16px;
-        left: 3px; bottom: 3px; background: white; border-radius: 50%; transition: .3s;
-      }
-      /* Update Booking modal — same toggle visuals, separate IDs */
+      /* Update Booking modal — AC toggle slider */
       #update-ac-toggle:checked + #update-ac-slider { background: #0ea5e9; }
       #update-ac-toggle:checked + #update-ac-slider:before { transform: translateX(18px); }
       #update-ac-slider:before {
@@ -134,35 +127,56 @@
       .bk-full {
         grid-column: 1 / -1;
       }
-      #new-booking-modal .form-group {
-        margin-bottom: 0.7rem;
-      }
-      #new-booking-modal .form-label {
-        font-size: 0.78rem;
-        margin-bottom: 0.25rem;
-      }
-      #new-booking-modal .form-control {
-        font-size: 0.85rem;
-        padding: 0.35rem 0.5rem;
-      }
-      #new-booking-modal textarea.form-control {
-        padding: 0.35rem 0.5rem;
-      }
-
-      /* ── Multi-Room Booking modal ─────────────────────────────────── */
+      /* ── Fresh field styling, shared by both booking modals ───────────
+         ID-scoped so it wins over style.css. .bk-step-input is excluded so
+         the ± stepper keeps its borderless segments; the ₹ and calendar
+         paddings are re-asserted below at the same specificity. */
+      #new-booking-modal .form-group,
       #multi-booking-modal .form-group {
-        margin-bottom: 0.7rem;
+        margin-bottom: 0.6rem;
       }
+      #new-booking-modal .form-label,
       #multi-booking-modal .form-label {
-        font-size: 0.78rem;
-        margin-bottom: 0.25rem;
+        font-size: 0.74rem;
+        font-weight: 600;
+        color: #64748b;
+        margin-bottom: 0.3rem;
       }
-      #multi-booking-modal .form-control {
-        font-size: 0.85rem;
-        padding: 0.35rem 0.5rem;
+      #new-booking-modal .form-control:not(.bk-step-input),
+      #multi-booking-modal .form-control:not(.bk-step-input) {
+        font-size: 0.92rem;
+        padding: 0.58rem 0.7rem;
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+        background: #f8fafc;
+        color: #0f172a;
+        transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
       }
+      #new-booking-modal .form-control::placeholder,
+      #multi-booking-modal .form-control::placeholder {
+        color: #94a3b8;
+      }
+      #new-booking-modal .form-control:focus,
+      #multi-booking-modal .form-control:focus {
+        background: #fff;
+        border-color: var(--primary, #4361ee);
+        box-shadow: 0 0 0 3px rgba(67, 97, 238, 0.15);
+        outline: none;
+      }
+      #new-booking-modal textarea.form-control,
       #multi-booking-modal textarea.form-control {
-        padding: 0.35rem 0.5rem;
+        min-height: 52px;
+        resize: vertical;
+      }
+      /* Re-assert ₹ left-padding at ID specificity (the base rule above
+         would otherwise bury the rupee glyph under the value). */
+      #new-booking-modal .bk-amt .form-control,
+      #multi-booking-modal .bk-amt .form-control {
+        padding-left: 1.55rem;
+      }
+      #new-booking-modal .bk-amt:has(.bk-amt-suffix) .form-control,
+      #multi-booking-modal .bk-amt:has(.bk-amt-suffix) .form-control {
+        padding-right: 2.9rem;
       }
       .mb-same-guest-row {
         display: flex;
@@ -246,12 +260,12 @@
       .mb-room-row {
         position: relative;
         background: #fff;
-        border: 1px solid #eef0f4;
+        border: 1px solid #e2e8f0;
         border-left: 3px solid var(--primary);
-        border-radius: 10px;
+        border-radius: 12px;
         padding: 0.7rem 0.85rem 0.55rem;
-        margin-bottom: 0.65rem;
-        box-shadow: var(--shadow-sm);
+        margin-bottom: 0; /* #mb-rooms-container is a grid; gap handles spacing */
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
       }
       .mb-room-row.mb-same-guest .mb-room-guest-fields {
         display: none;
@@ -427,7 +441,123 @@
           line-height: 1;
           margin: -0.5rem -0.5rem -0.5rem 0;
         }
+        /* Roomier card + no iOS zoom-on-focus (needs 16px inputs), while
+           keeping the centred-card layout (the full-height sheet was
+           reverted earlier on request). */
+        [data-bk-modal] .modal-content {
+          width: 94vw;
+          max-width: 94vw;
+          padding: 0.85rem;
+        }
+        /* Compact vertical rhythm on phones — fit the whole form with less
+           scrolling. Inputs stay 16px (iOS zoom) and the stepper keeps its
+           touch target; only paddings/margins tighten. */
+        #new-booking-modal .form-control:not(.bk-step-input),
+        #multi-booking-modal .form-control:not(.bk-step-input) {
+          font-size: 16px;
+          padding: 0.4rem 0.6rem;
+        }
+        #new-booking-modal .form-group,
+        #multi-booking-modal .form-group {
+          margin-bottom: 0.3rem;
+        }
+        #new-booking-modal .form-label,
+        #multi-booking-modal .form-label {
+          margin-bottom: 0.12rem;
+        }
+        #new-booking-modal textarea.form-control,
+        #multi-booking-modal textarea.form-control {
+          min-height: 40px;
+        }
+        /* Trim the chrome too: header, mode switch and section tops. */
+        [data-bk-modal] .modal-header {
+          padding-bottom: 0.5rem;
+        }
+        #new-booking-modal .bk-mode-switch,
+        #multi-booking-modal .bk-mode-switch {
+          margin-bottom: 0.55rem;
+        }
+        #new-booking-modal .bk-mode-switch button,
+        #multi-booking-modal .bk-mode-switch button {
+          padding-top: 0.5rem;
+          padding-bottom: 0.5rem;
+        }
+        /* Compact: keep two-up rows side by side on phones too (Check-in+Time,
+           Guest+Mobile) instead of stacking — that's the big height saving. */
+        #new-booking-modal .bk-row,
+        #multi-booking-modal .bk-row {
+          grid-template-columns: 1fr 1fr;
+          gap: 0.5rem;
+        }
+        .mb-seatgrid {
+          grid-template-columns: repeat(auto-fill, minmax(48px, 1fr));
+        }
       }
+      /* Multi-room: dense seat-map (pick) + selected list (configure) */
+      #mb-rooms-grid { display:block; }
+      #mb-rooms-grid.mb-grid-empty { text-align:center; color:#94a3b8; font-size:0.85rem; padding:1.1rem 0.7rem; background:#f8fafc; border:1px dashed #e2e8f0; border-radius:12px; }
+      .mb-floor-label { font-size:0.72rem; font-weight:600; color:#94a3b8; margin:0.55rem 0 0.35rem; }
+      .mb-floor-label:first-child { margin-top:0; }
+      .mb-seatgrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(52px,1fr)); gap:5px; margin-bottom:0.2rem; }
+      .mb-seat { position:relative; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; padding:5px 2px 4px; border:1px solid #e5e8f0; background:#fff; border-radius:9px; cursor:pointer; box-shadow:0 1px 1px rgba(16,24,40,0.04); transition:transform .1s, border-color .12s, background .12s, box-shadow .12s; }
+      .mb-seat:hover { border-color:#a5b4fc; transform:translateY(-1px); }
+      .mb-seat-no { font-size:0.9rem; font-weight:700; color:#1e293b; line-height:1; }
+      .mb-seat-tag { font-size:0.56rem; font-weight:700; letter-spacing:.02em; text-transform:uppercase; color:#94a3b8; line-height:1; }
+      /* Category tints (vacant tiles) so the map isn't plain white */
+      .mb-seat.cat-premium { background:#eef2ff; border-color:#dbe2fe; }
+      .mb-seat.cat-premium .mb-seat-no { color:#3730a3; }
+      .mb-seat.cat-deluxe { background:#f6f1ff; border-color:#e9ddff; }
+      .mb-seat.cat-deluxe .mb-seat-no { color:#6d28d9; }
+      .mb-seat.cat-deluxe .mb-seat-tag { color:#8b5cf6; }
+      .mb-seat.cat-single-non-attach, .mb-seat.cat-double-non-attach { background:#f0fdf4; border-color:#dcfce7; }
+      .mb-seat.cat-single-non-attach .mb-seat-tag, .mb-seat.cat-double-non-attach .mb-seat-tag { color:#16a34a; }
+      .mb-seat.cat-party-hall { background:#fff7ed; border-color:#ffedd5; }
+      .mb-seat.cat-party-hall .mb-seat-tag { color:#ea580c; }
+      /* On-tile AC pill (own click target) */
+      .mb-seat-ac { border:none; background:#e0f2fe; color:#0284c7; font-size:0.58rem; font-weight:800; letter-spacing:.02em; text-transform:uppercase; border-radius:6px; padding:3px 7px; cursor:pointer; display:inline-flex; align-items:center; gap:2px; line-height:1; }
+      .mb-seat-ac .fa-snowflake { font-size:0.52rem; }
+      .mb-seat-ac.on { background:#0ea5e9; color:#fff; box-shadow:0 1px 3px rgba(14,165,233,.4); }
+      /* Selected */
+      .mb-seat.sel { background:#4361ee; border-color:#4361ee; box-shadow:0 2px 8px rgba(67,97,238,0.32); }
+      .mb-seat.sel .mb-seat-no { color:#fff; }
+      .mb-seat.sel .mb-seat-tag { color:#c7d2fe; }
+      .mb-seat.sel .mb-seat-ac { background:rgba(255,255,255,.22); color:#fff; }
+      .mb-seat.sel .mb-seat-ac.on { background:#fff; color:#0369a1; }
+      /* Sold */
+      .mb-seat.booked { background:repeating-linear-gradient(135deg,#f8fafc,#f8fafc 5px,#f1f5f9 5px,#f1f5f9 10px); border-color:#e5e8f0; cursor:not-allowed; box-shadow:none; }
+      .mb-seat.booked .mb-seat-no { color:#cbd5e1; text-decoration:line-through; }
+      .mb-seat-sold { color:#f87171 !important; }
+      .mb-seat.booked:hover { border-color:#e5e8f0; transform:none; }
+      /* Selected rooms list */
+      #mb-selected-list { display:flex; flex-direction:column; gap:6px; }
+      .mb-sel-empty { font-size:0.8rem; color:#94a3b8; padding:0.6rem; text-align:center; background:#f8fafc; border:1px dashed #e2e8f0; border-radius:10px; }
+      .mb-sel-row { display:flex; align-items:center; gap:0.4rem; background:#f8fafc; border:1px solid #eef0f4; border-radius:10px; padding:0.45rem 0.5rem; }
+      .mb-sel-no { font-size:0.95rem; font-weight:700; color:#1e293b; min-width:24px; }
+      .mb-sel-std { font-size:0.68rem; color:#94a3b8; }
+      .mb-sel-stp { display:flex; align-items:center; gap:0.25rem; margin-left:auto; color:#64748b; }
+      .mb-sel-stp button { width:28px; height:28px; border:1px solid #cbd5e1; border-radius:7px; background:#fff; cursor:pointer; font-size:0.95rem; line-height:1; color:#334155; flex:none; }
+      .mb-sel-stp button:active { background:#eef2ff; }
+      .mb-sel-stp .mb-g-val { min-width:13px; text-align:center; font-weight:700; font-size:0.85rem; color:#0f172a; }
+      .mb-sel-stp .fa-user { font-size:0.72rem; color:#94a3b8; margin:0 0.15rem 0 0.1rem; }
+      .mb-sel-line { font-size:0.82rem; font-weight:700; color:#1e293b; min-width:46px; text-align:right; }
+      .mb-sel-x { background:none; border:none; color:#cbd5e1; cursor:pointer; font-size:0.82rem; padding:0 0.1rem; flex:none; }
+      .mb-sel-x:hover { color:#dc2626; }
+      .mb-shared-hint, .mb-grid-hint { font-weight:400; color:#94a3b8; font-size:0.68rem; }
+      /* Sticky footer: total + confirm + create always reachable */
+      .mb-sticky-foot { position:sticky; bottom:0; background:#fff; border-top:1px solid #eef0f4; margin:0.6rem -0.85rem -0.85rem; padding:0.55rem 0.85rem 0.7rem; box-shadow:0 -4px 12px rgba(16,24,40,0.06); z-index:3; }
+      .mb-foot-summary { font-size:0.74rem; font-weight:600; color:#64748b; margin-bottom:0.4rem; text-align:center; }
+      .mb-confirm-bar { font-size:0.74rem; font-weight:600; color:#92400e; background:#fffbeb; border:1px solid #fde68a; border-radius:8px; padding:0.4rem 0.6rem; margin-bottom:0.45rem; text-align:center; line-height:1.3; }
+      /* Modern AC / Non-AC segmented toggle (single-room row + multi selected rows) */
+      .bk-acseg { display:inline-flex; background:#eef2f7; border:1px solid #e2e8f0; border-radius:10px; padding:3px; gap:3px; }
+      .bk-acseg-btn { border:none; background:transparent; border-radius:8px; padding:0.45rem 0.7rem; font-size:0.82rem; font-weight:600; color:#64748b; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:0.3rem; white-space:nowrap; transition:background .12s, color .12s; }
+      .bk-acseg-btn.active { background:#fff; color:#0369a1; box-shadow:0 1px 3px rgba(16,24,40,0.12); }
+      .bk-acseg-btn .fa-snowflake { font-size:0.74rem; color:#0ea5e9; }
+      .bk-acseg-sm { padding:2px; border-radius:9px; }
+      .bk-acseg-sm .bk-acseg-btn { padding:0.24rem 0.4rem; font-size:0.7rem; border-radius:7px; }
+      /* Single-room: Room select + AC toggle on one row */
+      .bk-room-row { display:flex; gap:0.5rem; align-items:flex-end; margin-bottom:0.6rem; }
+      .bk-room-row > .form-group:first-child { flex:1; min-width:0; }
+      .bk-ac-col { flex:0 0 auto; }
     </style>
     <link rel="stylesheet" href="{{ asset_url('settle-later.css') }}" />
     <style>
@@ -1970,14 +2100,6 @@
         <div class="tab-content hidden" id="reports-tab">
           <div class="section-title">
             <h2>Analytics & Reports</h2>
-            <div style="display:flex;gap:0.5rem;align-items:center;">
-              <button
-                id="add-report-expense-btn"
-                class="action-btn btn-sm btn-danger"
-              >
-                <i class="fas fa-plus"></i> Add Expense
-              </button>
-            </div>
           </div>
 
           <!-- Sleek Date Filter Bar -->
@@ -1988,15 +2110,19 @@
               <button class="preset-btn active" data-preset="month">This Month</button>
               <button class="preset-btn" data-preset="last-month">Last Month</button>
             </div>
+            <!-- One range picker (flatpickr) drives the hidden start/end
+                 inputs the rest of the report code reads — see
+                 initializeDatePresets() in analytics.js. -->
             <div class="analytics-date-row">
-              <label class="analytics-date-lbl" for="report-start-date">From</label>
-              <input type="date" id="report-start-date" class="analytics-date-inp" />
-              <span class="analytics-date-sep">→</span>
-              <label class="analytics-date-lbl" for="report-end-date">To</label>
-              <input type="date" id="report-end-date" class="analytics-date-inp" />
+              <i class="far fa-calendar analytics-range-ic"></i>
+              <input type="text" id="report-date-range"
+                     class="analytics-date-inp analytics-range-inp"
+                     placeholder="Select date range" readonly />
               <button id="apply-report-filter" class="btn-apply">
                 <i class="fas fa-search"></i> Generate
               </button>
+              <input type="hidden" id="report-start-date" />
+              <input type="hidden" id="report-end-date" />
             </div>
             <!-- Floor / room-category scope. Filters the whole Analytics view
                  (occupancy, ADR, RevPAR, collected revenue, charts) to the
@@ -5580,41 +5706,36 @@
             </div>
             <div class="form-group">
               <label class="form-label">Expected Check-in Time</label>
-              <input
-                type="time"
-                class="form-control"
-                id="booking-check-in-time"
-                required
-              />
+              <button type="button" class="form-control bk-time-btn" id="booking-check-in-time-btn">
+                <i class="far fa-clock"></i> <span class="bk-time-label">2:00 PM</span>
+                <i class="fas fa-chevron-down bk-time-chev"></i>
+              </button>
+              <input type="hidden" id="booking-check-in-time" value="14:00" />
             </div>
           </div>
 
-          <!-- Room selector -->
-          <div class="form-group">
-            <label class="form-label">Room</label>
-            <select class="form-control" id="booking-room" required>
-              <option value="">Select dates to check availability</option>
-            </select>
-          </div>
-
-          <!-- AC Toggle for rooms 200-206 -->
-          <div id="booking-ac-toggle-container" style="display:none; margin-bottom:0.6rem;">
-            <div style="display:flex; align-items:center; gap:0.6rem; background:linear-gradient(135deg,#e0f2fe,#bae6fd); border:1px solid #7dd3fc; border-radius:8px; padding:0.5rem 0.75rem;">
-              <span style="font-size:1.1rem;">❄️</span>
-              <label for="booking-ac-toggle" style="font-weight:600; font-size:0.88rem; color:#0369a1; cursor:pointer; flex:1; margin:0;">AC Room</label>
-              <label style="position:relative; display:inline-block; width:40px; height:22px; margin:0;">
-                <input type="checkbox" id="booking-ac-toggle" style="opacity:0; width:0; height:0;">
-                <span style="position:absolute; cursor:pointer; top:0; left:0; right:0; bottom:0; background:#ccc; border-radius:22px; transition:.3s;"
-                  id="booking-ac-slider"></span>
-              </label>
-              <span id="booking-ac-label" style="font-size:0.8rem; color:#0369a1; font-weight:500; min-width:40px;">OFF</span>
+          <!-- Room selector + AC/Non-AC segmented toggle (one row; AC only for 200-206) -->
+          <div class="bk-room-row">
+            <div class="form-group" style="margin-bottom:0;">
+              <label class="form-label">Room</label>
+              <select class="form-control" id="booking-room" required>
+                <option value="">Select dates to check availability</option>
+              </select>
+            </div>
+            <div class="form-group bk-ac-col" id="booking-ac-toggle-container" style="display:none; margin-bottom:0;">
+              <label class="form-label">Climate</label>
+              <div class="bk-acseg" id="booking-ac-seg" role="group" aria-label="Room climate">
+                <button type="button" class="bk-acseg-btn active" data-ac="0">Non-AC</button>
+                <button type="button" class="bk-acseg-btn" data-ac="1"><i class="fas fa-snowflake"></i> AC</button>
+              </div>
+              <input type="checkbox" id="booking-ac-toggle" hidden>
             </div>
           </div>
 
           <!-- Row 2: Guest name + mobile -->
           <div class="bk-row">
             <div class="form-group">
-              <label class="form-label">Guest Name</label>
+              <label class="form-label">Guest name</label>
               <input
                 type="text"
                 class="form-control"
@@ -5630,7 +5751,7 @@
                 type="tel"
                 class="form-control"
                 id="booking-guest-mobile"
-                placeholder="Mobile (+91 / spaces ok)"
+                placeholder="+91 …"
                 required
                 inputmode="numeric"
                 autocomplete="off"
@@ -5670,104 +5791,94 @@
             </div>
           </div>
 
-          <!-- Row 3: Guests count + source -->
-          <div class="bk-row">
-            <div class="form-group">
-              <label class="form-label"># Guests</label>
-              <input
-                type="number"
-                class="form-control"
-                id="booking-guest-count"
-                min="1"
-                value="1"
-                required
-              />
-            </div>
-            <div class="form-group">
-              <label class="form-label">Booking Source</label>
-              <select class="form-control" id="booking-source" required>
-                <option value="normal">Normal</option>
-                <option value="mmt">MMT (Prepaid)</option>
-                <option value="agoda">Agoda (Prepaid)</option>
-                <option value="booking.com">Booking.com (Pay at Hotel)</option>
-              </select>
-            </div>
-          </div>
+          <!-- Booking Source removed from the UI; kept hidden so the OTA/MMT-hide
+               logic stays intact. Guests moved beside Rate (in payment fields). -->
+          <input type="hidden" id="booking-source" value="normal" />
 
 
           <!-- Normal / Booking.com payment fields -->
           <div id="booking-normal-payment-fields">
-            <div class="bk-row">
+            <!-- Guests (stepper) + Rate/night -->
+            <div class="bk-row bk-row-keep">
               <div class="form-group">
-                <label class="form-label" id="booking-total-label">Rate/Night (₹)</label>
-                <div style="display:flex; align-items:center; gap:0.4rem;">
+                <label class="form-label">Guests</label>
+                <div class="bk-stepper">
+                  <button type="button" class="bk-step-dn" aria-label="Fewer guests">&minus;</button>
+                  <input
+                    type="number"
+                    class="form-control bk-step-input"
+                    id="booking-guest-count"
+                    min="1"
+                    value="1"
+                    required
+                  />
+                  <button type="button" class="bk-step-up" aria-label="More guests">+</button>
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="form-label" id="booking-total-label">Rate / night<span class="bk-auto-badge"><i class="fas fa-bolt"></i> auto</span></label>
+                <div class="bk-amt">
+                  <span class="bk-amt-cur">₹</span>
                   <input
                     type="number"
                     class="form-control"
                     id="booking-rate-per-night"
                     placeholder="Rate"
                     min="1"
-                    style="flex:1;"
                   />
-                  <span style="font-size:0.8rem; color:var(--gray); white-space:nowrap;">× <span id="booking-nights-count">0</span>N</span>
+                  <span class="bk-amt-suffix">&times; <span id="booking-nights-count">0</span>N</span>
                 </div>
               </div>
+            </div>
+            <!-- Total (computed, big) + Advance -->
+            <div class="bk-row bk-row-keep" style="align-items: flex-start;">
               <div class="form-group">
-                <label class="form-label">Total Amount (₹)</label>
-                <input
-                  type="number"
-                  class="form-control"
-                  id="booking-total-amount"
-                  placeholder="Total"
-                  required
-                  min="1"
-                />
+                <label class="form-label">Total</label>
+                <div class="bk-total-big" id="booking-total-display">₹0</div>
+                <div class="bk-total-sub" id="booking-total-sub"></div>
+                <input type="hidden" id="booking-total-amount" />
               </div>
               <div class="form-group">
                 <label class="form-label">Advance (₹)</label>
-                <input
-                  type="number"
-                  class="form-control"
-                  id="booking-partial-payment"
-                  placeholder="Optional"
-                  min="0"
-                />
+                <div class="bk-amt">
+                  <span class="bk-amt-cur">₹</span>
+                  <input
+                    type="number"
+                    class="form-control"
+                    id="booking-partial-payment"
+                    placeholder="Optional"
+                    min="0"
+                  />
+                </div>
               </div>
             </div>
-            <div
-              class="bk-row"
-              style="align-items: center; margin-bottom: 0.5rem"
-            >
-              <div class="form-group" style="margin-bottom: 0">
-                <label class="form-label">Remaining</label>
-                <div
-                  class="form-value"
-                  id="booking-remaining-amount"
-                  style="font-weight: 700; font-size: 0.95rem"
+            <!-- Remaining (green pill) -->
+            <div class="form-group">
+              <div class="bk-remaining-pill">
+                <span>Remaining</span>
+                <span class="bk-remaining" id="booking-remaining-amount">₹0</span>
+              </div>
+            </div>
+            <!-- Payment method -->
+            <div class="form-group" style="margin-bottom: 0.4rem;">
+              <label class="form-label">Payment method</label>
+              <div class="payment-options" style="margin-top: 0.2rem">
+                <button
+                  type="button"
+                  class="payment-btn cash active"
+                  data-payment="cash"
                 >
-                  ₹0
-                </div>
+                  <i class="fas fa-money-bill"></i> Cash
+                </button>
+                <button
+                  type="button"
+                  class="payment-btn online"
+                  data-payment="online"
+                >
+                  <i class="fas fa-mobile-alt"></i> Online
+                </button>
               </div>
-              <div class="form-group" style="margin-bottom: 0">
-                <label class="form-label">Payment Method</label>
-                <div class="payment-options" style="margin-top: 0.2rem">
-                  <button
-                    type="button"
-                    class="payment-btn cash active"
-                    data-payment="cash"
-                  >
-                    <i class="fas fa-money-bill"></i> Cash
-                  </button>
-                  <button
-                    type="button"
-                    class="payment-btn online"
-                    data-payment="online"
-                  >
-                    <i class="fas fa-mobile-alt"></i> Online
-                  </button>
-                </div>
-                <input type="hidden" id="booking-payment-method" value="cash" />
-              </div>
+              <input type="hidden" id="booking-payment-method" value="cash" />
             </div>
           </div>
 
@@ -5818,7 +5929,7 @@
           </div>
 
           <!-- Notes -->
-          <div class="form-group">
+          <div class="form-group" id="booking-notes-group">
             <label class="form-label">Notes (Optional)</label>
             <textarea
               class="form-control"
@@ -5879,78 +5990,80 @@
             </div>
             <div class="form-group">
               <label class="form-label">Expected Check-in Time</label>
-              <input type="time" class="form-control" id="mb-check-in-time" required />
+              <button type="button" class="form-control bk-time-btn" id="mb-check-in-time-btn">
+                <i class="far fa-clock"></i> <span class="bk-time-label">2:00 PM</span>
+                <i class="fas fa-chevron-down bk-time-chev"></i>
+              </button>
+              <input type="hidden" id="mb-check-in-time" value="14:00" />
             </div>
           </div>
 
-          <div class="bk-row">
+          <input type="hidden" id="mb-source" value="normal" />
+
+          <!-- Shared guest: same name + mobile for every room (the common case). -->
+          <div class="bk-row" id="mb-shared-guest-fields">
             <div class="form-group">
-              <label class="form-label">Booking Source</label>
-              <select class="form-control" id="mb-source">
-                <option value="normal">Normal</option>
-                <option value="booking.com">Booking.com (Pay at Hotel)</option>
-              </select>
-            </div>
-            <div class="form-group" style="margin-bottom:0;">
-              <label class="form-label">Payment Method</label>
-              <div class="payment-options" style="margin-top:0.2rem;">
-                <button type="button" class="payment-btn cash active" data-payment="cash">
-                  <i class="fas fa-money-bill"></i> Cash
-                </button>
-                <button type="button" class="payment-btn online" data-payment="online">
-                  <i class="fas fa-mobile-alt"></i> Online
-                </button>
-              </div>
-              <input type="hidden" id="mb-payment-method" value="cash" />
-            </div>
-          </div>
-
-          <div class="mb-same-guest-row">
-            <label for="mb-same-guest-toggle">
-              <i class="fas fa-user-friends"></i> Use the same guest for every room
-            </label>
-            <label class="mb-toggle-switch">
-              <input type="checkbox" id="mb-same-guest-toggle" />
-              <span class="mb-toggle-slider"></span>
-            </label>
-          </div>
-
-          <div class="bk-row mb-shared-guest-fields" id="mb-shared-guest-fields">
-            <div class="form-group">
-              <label class="form-label">Guest Name</label>
+              <label class="form-label">Guest name <span class="mb-shared-hint">— same for all rooms</span></label>
               <input type="text" class="form-control" id="mb-shared-guest-name" placeholder="Full name" autocomplete="off" />
             </div>
             <div class="form-group" style="position:relative;">
               <label class="form-label">Mobile</label>
-              <input type="tel" class="form-control" id="mb-shared-guest-mobile" placeholder="Mobile (+91 / spaces ok)" inputmode="numeric" autocomplete="off" />
+              <input type="tel" class="form-control" id="mb-shared-guest-mobile" placeholder="+91 …" inputmode="numeric" autocomplete="off" />
               <div id="mb-shared-mobile-suggestions" class="mb-mobile-suggestions" style="display:none;"></div>
             </div>
           </div>
 
-          <div id="mb-rooms-container"></div>
+          <!-- Room map: tap to select. 200s first; booked rooms are greyed. -->
+          <div class="form-group" style="margin-bottom:0.5rem;">
+            <label class="form-label">Rooms <span class="mb-grid-hint" id="mb-grid-hint">— select dates first</span></label>
+            <div id="mb-rooms-grid" class="mb-grid-empty">Select dates to see rooms</div>
+          </div>
 
-          <button type="button" id="mb-add-room-btn" class="mb-add-room-btn">
-            <i class="fas fa-plus"></i> Add Another Room
-          </button>
+          <!-- Selected rooms: set AC + guests per room (sorted 200→228, then 1→27) -->
+          <div class="form-group" id="mb-selected-group" style="margin-bottom:0.5rem;">
+            <label class="form-label">Selected rooms <span class="mb-shared-hint" id="mb-selected-count"></span></label>
+            <div id="mb-selected-list"><div class="mb-sel-empty">No rooms yet — tap the map above.</div></div>
+          </div>
 
-          <div class="mb-summary" id="mb-summary">
-            <div class="mb-summary-item">
-              Grand Total
-              <span class="mb-summary-value" id="mb-grand-total">₹0</span>
+          <!-- Total (computed) + Advance -->
+          <div class="bk-row bk-row-keep" style="align-items: flex-start;">
+            <div class="form-group">
+              <label class="form-label">Total</label>
+              <div class="bk-total-big" id="mb-grand-total">₹0</div>
+              <div class="bk-total-sub" id="mb-grand-sub"></div>
             </div>
-            <div class="mb-summary-divider"></div>
-            <div class="mb-summary-item">
-              Total Advance
-              <span class="mb-summary-value" id="mb-grand-advance">₹0</span>
-            </div>
-            <div class="mb-summary-divider"></div>
-            <div class="mb-summary-item">
-              Rooms
-              <span class="mb-summary-value" id="mb-grand-room-count">0</span>
+            <div class="form-group">
+              <label class="form-label">Advance (₹)</label>
+              <div class="bk-amt">
+                <span class="bk-amt-cur">₹</span>
+                <input type="number" class="form-control" id="mb-advance-total" placeholder="Optional" min="0" value="0" />
+              </div>
             </div>
           </div>
 
+          <!-- Remaining (green pill) -->
           <div class="form-group">
+            <div class="bk-remaining-pill">
+              <span>Remaining</span>
+              <span class="bk-remaining" id="mb-remaining-amount">₹0</span>
+            </div>
+          </div>
+
+          <!-- Payment source (moved to the bottom) -->
+          <div class="form-group">
+            <label class="form-label">Payment source</label>
+            <div class="payment-options" style="margin-top:0.2rem;">
+              <button type="button" class="payment-btn cash active" data-payment="cash">
+                <i class="fas fa-money-bill"></i> Cash
+              </button>
+              <button type="button" class="payment-btn online" data-payment="online">
+                <i class="fas fa-mobile-alt"></i> Online
+              </button>
+            </div>
+            <input type="hidden" id="mb-payment-method" value="cash" />
+          </div>
+
+          <div class="form-group" id="mb-notes-group">
             <label class="form-label">Notes (Optional)</label>
             <textarea
               class="form-control"
@@ -5960,13 +6073,14 @@
             ></textarea>
           </div>
 
-          <button
-            type="submit"
-            class="action-btn btn-primary"
-            style="width: 100%; margin-top: 0.25rem"
-          >
-            <i class="fas fa-check"></i> Create All Bookings
-          </button>
+          <!-- Sticky footer: total + confirm summary + create (always reachable) -->
+          <div class="mb-sticky-foot">
+            <div class="mb-foot-summary" id="mb-foot-summary">Tap rooms on the map to start</div>
+            <div class="mb-confirm-bar" id="mb-confirm-bar" hidden></div>
+            <button type="submit" class="action-btn btn-primary" style="width: 100%;">
+              <i class="fas fa-check"></i> Create All Bookings
+            </button>
+          </div>
         </form>
       </div>
     </div>
@@ -6819,8 +6933,11 @@
     <script defer src="{{ asset_url('optimistic.js') }}"></script>
     <script defer src="{{ asset_url('script.js') }}"></script>
     <script defer src="{{ asset_url('shift.js') }}"></script>
-    <script defer src="/static/analytics.js"></script>
-    <script defer src="/static/web-analytics.js"></script>
+    <!-- asset_url() appends ?v=<mtime> so a changed file busts the browser
+         cache; without it these two stayed cached (max-age=3600) and edits
+         didn't reach the browser until a hard reload. -->
+    <script defer src="{{ asset_url('analytics.js') }}"></script>
+    <script defer src="{{ asset_url('web-analytics.js') }}"></script>
     <!-- Android back button closes the open modal instead of exiting the
          installed PWA. Self-contained and dependency-free; finds overlays by
          shape rather than by a class list, so it also covers modals added

@@ -17,7 +17,7 @@ from services import kpi_service  # noqa: E402
 
 
 def stay(checkin, checkout, *, room_charges_total=None, price=0,
-         status="completed", payment_source=None):
+         status="completed", payment_source=None, room="101"):
     return {
         "checkin_time": checkin,
         "checkout_time": checkout,
@@ -25,6 +25,7 @@ def stay(checkin, checkout, *, room_charges_total=None, price=0,
         "room_price_per_night": price,
         "status": status,
         "payment_source": payment_source,
+        "room": room,
     }
 
 
@@ -56,8 +57,8 @@ class TestComputeKpis(unittest.TestCase):
     def test_revpar_identity(self):
         # RevPAR == ADR * occupancy_fraction, across several stays.
         bills = [
-            stay("2026-06-01 12:00", "2026-06-04 10:00", room_charges_total=6000),  # 3 nights @2000
-            stay("2026-06-02 12:00", "2026-06-03 10:00", room_charges_total=2500),  # 1 night
+            stay("2026-06-01 12:00", "2026-06-04 10:00", room_charges_total=6000, room="101"),  # 3 nights @2000
+            stay("2026-06-02 12:00", "2026-06-03 10:00", room_charges_total=2500, room="102"),  # 1 night
         ]
         # 2 rooms, window Jun 1..Jun 3 inclusive = 3 nights -> 6 available.
         k = kpi_service.compute_kpis(bills, 2, date(2026, 6, 1), date(2026, 6, 3))
@@ -144,24 +145,49 @@ class TestComputeKpis(unittest.TestCase):
         self.assertEqual(k["occupied_room_nights"], 1)
         self.assertEqual(k["adr"], 2000.0)
 
-    def test_same_day_checkin_checkout_zero_nights(self):
+    def test_day_use_counts_in_occupancy_and_lettings(self):
+        # Same-day in/out (day-use) is 0 nights, but the room WAS taken that
+        # day: it now counts for occupancy and as one letting, while staying
+        # out of ADR/RevPAR (no night).
         bills = [stay("2026-06-01 09:00", "2026-06-01 18:00",
                       room_charges_total=1000)]
         k = kpi_service.compute_kpis(bills, 1, date(2026, 6, 1), date(2026, 6, 1))
         self.assertEqual(k["occupied_room_nights"], 0)
-        self.assertEqual(k["occupancy_pct"], 0.0)
+        self.assertEqual(k["occupied_slots"], 1)     # the day-use stay
+        self.assertEqual(k["occupancy_pct"], 100.0)
+        self.assertEqual(k["lettings"], 1)
+        self.assertEqual(k["day_use_lettings"], 1)
+        self.assertEqual(k["turns_per_room"], 1.0)
+        self.assertEqual(k["adr"], 0.0)          # no night → outside ADR
 
-    def test_occupancy_over_100_flag(self):
-        # 3 concurrent one-night stays but only 1 room configured -> >100%.
+    def test_same_room_relet_counts_in_occupancy(self):
+        # One room handed out three times in a day (day-use turnover). Every
+        # hand-out counts, so occupancy = 3 / 1 = 300% — "if a guest stayed,
+        # it counts", re-lets included.
         bills = [
-            stay("2026-06-01 12:00", "2026-06-02 10:00", room_charges_total=1000),
-            stay("2026-06-01 12:00", "2026-06-02 10:00", room_charges_total=1000),
-            stay("2026-06-01 12:00", "2026-06-02 10:00", room_charges_total=1000),
+            stay("2026-06-01 06:00", "2026-06-01 11:00", room_charges_total=500, room="101"),
+            stay("2026-06-01 12:00", "2026-06-01 17:00", room_charges_total=500, room="101"),
+            stay("2026-06-01 18:00", "2026-06-01 23:00", room_charges_total=500, room="101"),
         ]
         k = kpi_service.compute_kpis(bills, 1, date(2026, 6, 1), date(2026, 6, 1))
-        self.assertEqual(k["occupied_room_nights"], 3)
-        self.assertEqual(k["available_room_nights"], 1)
+        self.assertEqual(k["occupied_slots"], 3)
         self.assertEqual(k["occupancy_pct"], 300.0)
+        self.assertEqual(k["lettings"], 3)
+        self.assertEqual(k["day_use_lettings"], 3)
+        self.assertEqual(k["turns_per_room"], 3.0)
+        self.assertTrue(k["occupancy_over_100"])
+
+    def test_occupancy_over_100_flag(self):
+        # 2 one-night stays, only 1 room configured -> 2 slots / 1 available
+        # = 200%, flagged.
+        bills = [
+            stay("2026-06-01 12:00", "2026-06-02 10:00", room_charges_total=1000, room="101"),
+            stay("2026-06-01 12:00", "2026-06-02 10:00", room_charges_total=1000, room="102"),
+        ]
+        k = kpi_service.compute_kpis(bills, 1, date(2026, 6, 1), date(2026, 6, 1))
+        self.assertEqual(k["occupied_slots"], 2)
+        self.assertEqual(k["available_room_nights"], 1)
+        self.assertEqual(k["occupancy_pct"], 200.0)
         self.assertTrue(k["occupancy_over_100"])
 
     def test_bad_dates_skipped(self):

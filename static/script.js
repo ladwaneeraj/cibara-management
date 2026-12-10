@@ -957,6 +957,9 @@ function renderRooms() {
       const sc = info.service_cleaning || {};
       if (sc.room || sc.bathroom) {
         roomContent += `<div class="hk-card-icons">`;
+        // Both pending → one chip marks both (single confirm + both photos together).
+        if (sc.room && sc.bathroom)
+          roomContent += `<span class="hk-card-icon hk-both" onclick="markHousekeepingDone(event,'${roomNumber}','both')" title="Room & bathroom — mark both done">🧹🚿</span>`;
         if (sc.room)
           roomContent += `<span class="hk-card-icon" onclick="markHousekeepingDone(event,'${roomNumber}','room')" title="Room cleaning — tap when done">🧹</span>`;
         if (sc.bathroom)
@@ -1499,8 +1502,8 @@ function showHkConfirm(roomNumber, type) {
   const titleEl   = document.getElementById("hk-confirm-title");
   if (!overlay) return;
 
-  if (emojiEl) emojiEl.textContent = type === "room" ? "🧹" : "🚿";
-  if (titleEl) titleEl.textContent = type === "room" ? "Room cleaned?" : "Bathroom cleaned?";
+  if (emojiEl) emojiEl.textContent = type === "room" ? "🧹" : type === "bathroom" ? "🚿" : "🧹🚿";
+  if (titleEl) titleEl.textContent = type === "room" ? "Room cleaned?" : type === "bathroom" ? "Bathroom cleaned?" : "Room & bathroom cleaned?";
 
   overlay.style.display = "flex";
 
@@ -1543,9 +1546,9 @@ async function _applyHousekeepingDone(roomNumber, type, extra) {
   }
 
   const body = Object.assign({ room: roomNumber }, extra || {});
-  if (type === "room") body.room_clean = false;
-  else body.bathroom_clean = false;
-  const label = type === "room" ? "Room cleaning" : "Bathroom cleaning";
+  if (type === "room" || type === "both") body.room_clean = false;
+  if (type === "bathroom" || type === "both") body.bathroom_clean = false;
+  const label = type === "room" ? "Room cleaning" : type === "bathroom" ? "Bathroom cleaning" : "Room & bathroom cleaning";
 
   try {
     const res = await apiFetch("/toggle_housekeeping", {
@@ -1565,7 +1568,8 @@ async function _applyHousekeepingDone(roomNumber, type, extra) {
   }
 
   if (!rooms[roomNumber].service_cleaning) rooms[roomNumber].service_cleaning = {};
-  rooms[roomNumber].service_cleaning[type] = false;
+  if (type === "room" || type === "both") rooms[roomNumber].service_cleaning.room = false;
+  if (type === "bathroom" || type === "both") rooms[roomNumber].service_cleaning.bathroom = false;
   renderRooms();
   showNotification(`${label} marked as done ✓`, "success");
   return true;
@@ -5370,18 +5374,9 @@ const roomPricing = {
         // AC surcharge applied later by updateRoomPrice when toggle is on.
         return 1200 + Math.max(0, guests - 2) * 300;
       case "regular":
-        // 207, 208–211, 215: ₹450 for 1 guest, ₹700 for 2 guests,
+        // 207, 208–211, 215, 220–222: ₹450 for 1 guest, ₹700 for 2 guests,
         // +₹300 per extra guest beyond 2. (207 was previously priced as
-        // Premium — moved here to match its new Regular categorization.)
-        //
-        // 220, 221, 222: priced differently from the rest of Regular —
-        // ₹700 base + ₹300 per extra guest beyond 1 (so ₹700 / ₹1000 /
-        // ₹1300 / ₹1600 for 1/2/3/4 guests). Same "Regular Room" label
-        // in the UI; the price divergence is intentional. Keep the
-        // special case localised here so the category stays simple.
-        if (key === "220" || key === "221" || key === "222") {
-          return 700 + Math.max(0, guests - 1) * 300;
-        }
+        // Premium, and 220–222 as "Regular+" — both now plain Regular.)
         return guests === 1 ? 450 : 700 + Math.max(0, guests - 2) * 300;
       case "deluxe":
         // 223–227: ₹900 base for 2 guests, +₹300 per extra guest.

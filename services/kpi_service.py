@@ -17,13 +17,27 @@ report reflects guests still in the building.
 
 Definitions implemented
 ------------------------
-    available_room_nights = room_count * nights_in_window
-    occupied_room_nights  = Σ (stay nights that fall inside the window)
-    room_revenue          = Σ (per-night room rate * those in-window nights)
+    available_room_nights = room_count * nights_in_window      (= rooms × days)
+    occupied_room_nights  = Σ (overnight stay nights inside the window, re-lets
+                            of the same room summed, NOT de-duped)
+    day_use_lettings      = #same-day (0-night) stays inside the window
+    occupied_slots        = occupied_room_nights + day_use_lettings
+    lettings              = #rooms handed out in the window, counting day-use
+                            AND the same room re-let 2–3× (each stay = 1)
+    turns_per_room        = lettings / room_count
 
-    occupancy_pct = occupied_room_nights / available_room_nights * 100
-    adr           = room_revenue / occupied_room_nights
-    revpar        = room_revenue / available_room_nights      (= adr * occupancy)
+    occupancy_pct = occupied_slots / available_room_nights * 100
+
+If a guest stayed, it counts: every night slept, every day-use stay, and every
+re-let of the same room all add to occupancy, so it can exceed 100% on a heavy
+same-day-turnover day (`occupancy_over_100` flags it).
+
+    room_revenue          = Σ (per-night room rate * those in-window nights)
+    adr           = room_revenue / occupied_room_nights        (overnight only)
+    revpar        = room_revenue / available_room_nights
+
+ADR / RevPAR stay per-night — a day-use let carries no night and no per-night
+rate, so they are reported on the overnight basis.
 
 Scope / deliberate exclusions
 -----------------------------
@@ -135,6 +149,13 @@ def compute_kpis(bills, room_count, window_start, window_end_inclusive,
     counted_stays = 0
     skipped_no_dates = 0
     excluded_ota = 0
+    # Every room handed out in the window, counting day-use AND the same room
+    # re-let 2–3× in a day (each stay is one letting). Occupancy counts ALL of
+    # it: a night slept, a day-use stay, and every re-let of the same room all
+    # add — so if a guest stayed, it counts. That means occupancy can exceed
+    # 100% on a heavy same-day-turnover day; `occupancy_over_100` flags it.
+    lettings = 0
+    day_use_lettings = 0
 
     for b in (bills or []):
         status = (b.get("status") or "").strip().lower()
@@ -159,30 +180,43 @@ def compute_kpis(bills, room_count, window_start, window_end_inclusive,
         if checkout_d is None:
             # In-house: count nights already slept, i.e. up to today.
             checkout_d = today
-        # A guest who checks in and out on the same calendar day occupies the
-        # room for billing but contributes 0 *nights*; clamp so we never go
-        # negative on bad data (checkout before checkin).
+        # A guest who checks in and out on the same calendar day contributes 0
+        # *nights*; clamp so bad data (checkout before checkin) never goes
+        # negative.
         total_stay_nights = max((checkout_d - checkin_d).days, 0)
 
         # Overlap of [checkin, checkout) with [window_start, window_end_excl).
         overlap_start = max(checkin_d, window_start)
         overlap_end = min(checkout_d, window_end_exclusive)
         in_window_nights = max((overlap_end - overlap_start).days, 0)
-        if in_window_nights <= 0:
-            continue
 
-        rate = _nightly_rate(
-            b.get("room_charges_total"),
-            total_stay_nights,
-            b.get("room_price_per_night"),
-        )
+        if in_window_nights > 0:
+            # Overnight nights inside the window drive ADR / RevPAR (room
+            # revenue is recognised per night). Each night counts toward
+            # occupancy; re-lets of the same room are summed (not de-duped).
+            rate = _nightly_rate(
+                b.get("room_charges_total"),
+                total_stay_nights,
+                b.get("room_price_per_night"),
+            )
+            occupied_room_nights += in_window_nights
+            room_revenue += rate * in_window_nights
+            counted_stays += 1
+            lettings += 1
+        elif total_stay_nights == 0 and window_start <= checkin_d < window_end_exclusive:
+            # Day-use: checked in and out the same calendar day — 0 nights, but
+            # the room WAS taken that day, so it counts toward occupancy and as
+            # one letting. No night ⇒ outside ADR / RevPAR.
+            lettings += 1
+            day_use_lettings += 1
+        # else: the stay does not intersect the window at all — ignored.
 
-        occupied_room_nights += in_window_nights
-        room_revenue += rate * in_window_nights
-        counted_stays += 1
+    # Occupancy counts everything a room was used for: overnight nights (summed,
+    # re-lets included) + day-use stays. Over capacity (rooms × days).
+    occupied_slots = occupied_room_nights + day_use_lettings
 
     occupancy_pct = (
-        (occupied_room_nights / available_room_nights * 100.0)
+        (occupied_slots / available_room_nights * 100.0)
         if available_room_nights > 0 else 0.0
     )
     adr = (room_revenue / occupied_room_nights) if occupied_room_nights > 0 else 0.0
@@ -190,6 +224,7 @@ def compute_kpis(bills, room_count, window_start, window_end_inclusive,
         (room_revenue / available_room_nights)
         if available_room_nights > 0 else 0.0
     )
+    turns_per_room = (lettings / room_count) if room_count > 0 else 0.0
 
     return {
         "occupancy_pct": round(occupancy_pct, 1),
@@ -198,6 +233,13 @@ def compute_kpis(bills, room_count, window_start, window_end_inclusive,
         "room_revenue": round(room_revenue, 2),
         "occupied_room_nights": occupied_room_nights,
         "available_room_nights": available_room_nights,
+        # What Occupancy % is built on: overnight nights (re-lets summed) +
+        # day-use stays, over available_room_nights (= rooms × days).
+        "occupied_slots": occupied_slots,
+        # Every room handed out, incl. day-use and same-room re-lets.
+        "lettings": lettings,
+        "day_use_lettings": day_use_lettings,
+        "turns_per_room": round(turns_per_room, 2),
         "room_count": room_count,
         "nights_in_window": nights_in_window,
         "counted_stays": counted_stays,

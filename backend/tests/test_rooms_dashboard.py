@@ -231,7 +231,7 @@ def test_tariffs_come_from_server_table(client, staff):
     t = client.get("/api/v2/rooms/tariffs", headers=staff).json()["tariffs"]
     assert t["201"]["prices"]["2"] == 1200 and t["201"]["prices"]["3"] == 1500 and t["201"]["ac_surcharge"] == 600
     assert t["207"]["ac_surcharge"] == 0 and t["207"]["prices"]["1"] == 450
-    assert t["221"]["prices"]["2"] == 1000
+    assert t["221"]["prices"]["2"] == 700  # 220-222 are plain Regular (Regular+ removed)
     assert t["25"]["default_guests"] == 2 and t["1"]["default_guests"] == 1
 
 

@@ -12,6 +12,7 @@ from config import (
     is_ota_prepaid, OTA_PREPAID_SOURCES,
 )
 from services import payment_service, customer_service, bills_service, expense_service, blocks_service
+from services import availability_service
 from services.auth_service import requires_permission
 from services.audit_log import write_log, attribution_create, attribution_update, _safe_user
 from services.request_guard import guard_duplicate_submit
@@ -37,6 +38,22 @@ def _digits(mobile):
     """Last 10 digits of a phone number, so '+91 79768…' == '79768…'."""
     d = "".join(ch for ch in str(mobile or "") if ch.isdigit())
     return d[-10:] if len(d) >= 10 else d
+
+
+def _occupied_blocks_window(room_data, check_in, check_out):
+    """True if an occupied room's stay overlaps the [check_in, check_out) window.
+
+    The stay span is the renewal clock (nights charged so far) OR the longer
+    booked span stamped as `held_until` when the guest checked in from a
+    multi-night booking — so a later night of an ongoing booked stay is not
+    offered as free. check_in/check_out are naive IST dates (from strptime).
+    Reuses the canonical occupied-span logic in availability_service.
+    """
+    ws = IST.localize(check_in)
+    we = IST.localize(check_out)
+    start, end, _ = availability_service._walkin_interval(room_data, ws, we)
+    end = max(end, datetime.now(IST))   # an overstaying guest is still in the room
+    return start < we and end > ws
 
 
 def _guest_booking_conflict(guest_mobile, check_in_date, check_out_date, ignore_id=None):
@@ -673,11 +690,16 @@ def create_multi_booking():
             if check_in < b_co and check_out > b_ci:
                 conflicting.add(b["room"])
 
-        today = datetime.now(IST).replace(hour=0, minute=0, second=0, microsecond=0)
-        if check_in.date() == today.date():
-            for room_doc in rooms_ref.stream():
-                if room_doc.id in seen_rooms and room_doc.to_dict().get("status") == "occupied":
-                    conflicting.add(room_doc.id)
+        # An occupied room blocks any window its stay overlaps (renewal clock or
+        # the longer booked span via held_until), not only same-day check-ins —
+        # otherwise a later night of an ongoing booked stay could be re-booked.
+        for room_doc in rooms_ref.stream():
+            if room_doc.id not in seen_rooms:
+                continue
+            room_data = room_doc.to_dict()
+            if room_data.get("status") == "occupied" and _occupied_blocks_window(
+                    room_data, check_in, check_out):
+                conflicting.add(room_doc.id)
 
         # A blocked room (maintenance/hold) can't be booked by staff either.
         conflicting |= seen_rooms & blocks_service.active_blocked_rooms(
@@ -1281,8 +1303,18 @@ def convert_booking_to_checkin():
         _conv_attr = attribution_create()
         _conv_user = (_safe_user() or {}).get("userId") or "system"
         _booked_by = booking.get("bookedBy") or booking.get("createdBy") or _conv_user
+        # Reserve the room for the WHOLE booked span so the calendar and every
+        # availability check hold all booked nights, even though renewal_count
+        # starts at 0 (walk-in model: nights are charged one renewal at a time).
+        # Billing is unchanged; this is the reservation end, not a charge.
+        try:
+            _held_until = (datetime.strptime(checkin_datetime_str, "%Y-%m-%d %H:%M")
+                           + timedelta(hours=24 * _nights)).strftime("%Y-%m-%d %H:%M")
+        except Exception:
+            _held_until = ""
         batch.update(rooms_ref.document(room_number), {
             "status": "occupied",
+            "held_until": _held_until,
             "guest": guest,
             "checkin_time": checkin_datetime_str,
             "balance": _room_balance_at_checkin,
@@ -1529,7 +1561,18 @@ def check_availability():
             check_out = datetime.strptime(check_out_date, "%Y-%m-%d")
         except ValueError:
             return jsonify(success=False, message="Invalid date format. Use YYYY-MM-DD")
-        
+
+        # Precise window for the occupied-room turnover check: when the form sends
+        # the expected check-in TIME, a room whose current 24h stay ends before
+        # the new check-in is free that same day. Without a time (legacy callers)
+        # fall back to the date boundaries.
+        try:
+            _hh, _mm = (int(x) for x in str(request_data.get("check_in_time")).strip()[:5].split(":"))
+            win_start = check_in.replace(hour=_hh, minute=_mm)
+            win_end = check_out.replace(hour=_hh, minute=_mm)
+        except (TypeError, ValueError):
+            win_start, win_end = check_in, check_out
+
         # Only fetch bookings whose check_out_date is on or after our check_in,
         # and check_in_date is on or before our check_out — i.e. potential overlaps only.
         # This avoids streaming the whole collection. Add a small backward buffer (1 day)
@@ -1563,14 +1606,18 @@ def check_availability():
                     booked_until[booking["room"]] = booking["check_out_date"]
 
         # Read all rooms ONCE — reuse for both occupied-status check and full list
-        today = datetime.now(IST).replace(hour=0, minute=0, second=0, microsecond=0)
         all_room_docs = list(rooms_ref.stream())
 
-        if check_in.date() == today.date():
-            for room_doc in all_room_docs:
-                room_data = room_doc.to_dict()
-                if room_data.get("status") == "occupied":
-                    booked_rooms.add(room_doc.id)
+        # An occupied room blocks the new booking only when its stay (renewal
+        # clock, or the longer booked span via held_until) actually overlaps the
+        # requested window. With an expected check-in time this allows same-day
+        # turnover — a room whose current 24h stay ends before the new check-in
+        # is offered; without a time it falls back to the whole-day window.
+        for room_doc in all_room_docs:
+            room_data = room_doc.to_dict()
+            if room_data.get("status") == "occupied" and _occupied_blocks_window(
+                    room_data, win_start, win_end):
+                booked_rooms.add(room_doc.id)
 
         all_rooms      = [room_doc.id for room_doc in all_room_docs]
         # Blocked rooms (maintenance/hold) are not available to staff either.

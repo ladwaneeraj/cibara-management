@@ -190,6 +190,10 @@ def checkin():
                 "balance": balance,
                 "add_ons": [],
                 "renewal_count": 0,
+                # A walk-in has no booked span; clear any held_until left by a
+                # previous booking-guest in this reused room doc, else the
+                # calendar / availability would over-hold this walk-in's room.
+                "held_until": "",
                 "last_renewal_time": None,
                 "last_renewal_date": None,
                 "checkin_time_edit_count": 0,

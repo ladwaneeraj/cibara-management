@@ -119,7 +119,18 @@ def _walkin_interval(r: dict, window_start: datetime, window_end: datetime) -> t
         renewals = int(r.get("renewal_count") or 0)
     except (TypeError, ValueError):
         renewals = 0
-    return (start, start + timedelta(hours=24 * (renewals + 1)), "walkin")
+    end = start + timedelta(hours=24 * (renewals + 1))
+    # A room checked in from a multi-night booking is reserved for the whole
+    # booked span, even though renewal_count only tracks the nights charged so
+    # far (the walk-in billing model renews one night at a time). held_until is
+    # stamped at check-in; without it (plain walk-ins) the renewal clock stands.
+    try:
+        held = _aware(datetime.strptime(str(r.get("held_until")).strip(), "%Y-%m-%d %H:%M"))
+        if held > end:
+            end = held
+    except (TypeError, ValueError):
+        pass
+    return (start, end, "walkin")
 
 
 # ------------------------------------------------------------------ public API

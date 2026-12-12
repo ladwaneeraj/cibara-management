@@ -76,6 +76,33 @@ def test_walkin_renewal_extends_stay():
     assert "200" in av.pool_free_rooms("premium", _dt(2026, 10, 22, 12, 0), 1, 2, now=now)
 
 
+def test_booked_multinight_checkin_holds_all_nights():
+    # Regression: a guest checked in from a 2-night booking at 2026-10-20 10:00.
+    # renewal_count is 0 (walk-in billing model charges a night at a time), but
+    # held_until marks the full booked span so later nights are NOT offered free.
+    now = _dt(2026, 10, 20, 12, 0)
+    config.rooms_ref.document("200").set({
+        "status": "occupied", "checkin_time": "2026-10-20 10:00",
+        "renewal_count": 0, "held_until": "2026-10-22 10:00", "guest": "Booked",
+    })
+    # Night 2 — the bug: without held_until the room read free from 10-21.
+    assert "200" not in av.pool_free_rooms("premium", _dt(2026, 10, 21, 12, 0), 1, 2, now=now)
+    # Free only after the booked span + cleaning gap.
+    assert "200" in av.pool_free_rooms("premium", _dt(2026, 10, 22, 12, 0), 1, 2, now=now)
+
+
+def test_held_until_ignored_when_renewal_clock_is_longer():
+    # Guest renewed past the originally booked span: the renewal clock wins.
+    now = _dt(2026, 10, 23, 12, 0)
+    config.rooms_ref.document("200").set({
+        "status": "occupied", "checkin_time": "2026-10-20 10:00",
+        "renewal_count": 3, "held_until": "2026-10-22 10:00", "guest": "Booked",
+    })
+    # 4 x 24h -> busy until 10-24 10:00 (+gap), past held_until's 10-22.
+    assert "200" not in av.pool_free_rooms("premium", _dt(2026, 10, 23, 18, 0), 1, 2, now=now)
+    assert "200" in av.pool_free_rooms("premium", _dt(2026, 10, 24, 13, 0), 1, 2, now=now)
+
+
 def test_walkin_outside_pool_ignored():
     now = _dt(2026, 10, 20, 12, 0)
     _occupy("101", "2026-10-20 08:00")

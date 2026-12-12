@@ -292,6 +292,13 @@ function initializeBookingForm() {
     });
   }
 
+  // Expected check-in time also changes availability (same-day turnover: a room
+  // free by the new check-in time should appear once the time is set/changed).
+  const checkInTimeEl = document.getElementById("booking-check-in-time");
+  if (checkInTimeEl) {
+    checkInTimeEl.addEventListener("change", checkAvailability);
+  }
+
   // Rate-per-night field: when manually changed, recalc total
   const ratePerNightEl = document.getElementById("booking-rate-per-night");
   if (ratePerNightEl) {
@@ -2393,6 +2400,9 @@ async function checkAvailability() {
       body: JSON.stringify({
         check_in_date: checkInDate,
         check_out_date: checkOutDate,
+        // Expected check-in time so an occupied room that frees up before it
+        // (same-day turnover) is offered, not hidden for the whole day.
+        check_in_time: (document.getElementById("booking-check-in-time") || {}).value || "",
       }),
     });
 

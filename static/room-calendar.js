@@ -130,7 +130,12 @@
     const start = parseLocal(info.checkin_time);
     if (!start) return [];
     const nights = (Number(info.renewal_count) || 0) + 1;
-    const due = new Date(start.getTime() + nights * DAY_MS);
+    let due = new Date(start.getTime() + nights * DAY_MS);
+    // A guest checked in from a multi-night booking is reserved for the whole
+    // booked span (held_until), even though renewal_count only counts nights
+    // charged so far — so the later nights don't look free on the timeline.
+    const held = parseLocal(info.held_until);
+    if (held && held.getTime() > due.getTime()) due = held;
     const guest = info.guest || {};
     const segs = [{
       kind: "stay",

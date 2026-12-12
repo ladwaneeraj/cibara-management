@@ -52,6 +52,28 @@ def test_check_availability_excludes_blocked_room(client, admin):
     assert _available(client, admin, "2027-04-01", "2027-04-03") == baseline
 
 
+def _occupy(room, checkin_time, renewal_count=0):
+    config.rooms_ref.document(room).set({
+        "status": "occupied", "checkin_time": checkin_time,
+        "renewal_count": renewal_count, "guest": "In-house",
+    })
+
+
+def test_occupied_room_offered_for_same_day_turnover(client, admin):
+    # Room 201 occupied; its 24h stay ends 2027-03-11 10:00.
+    _occupy("201", "2027-03-10 10:00")
+    # Date-only request (no time): hidden for the whole arrival day (legacy).
+    assert "201" not in _available(client, admin, "2027-03-11", "2027-03-12")
+    # Arriving 12:00 — after the room frees at 10:00 — it IS offered.
+    r = client.post("/check_availability", headers=admin, json={
+        "check_in_date": "2027-03-11", "check_out_date": "2027-03-12", "check_in_time": "12:00"})
+    assert "201" in r.json()["available_rooms"]
+    # Arriving 08:00 — before it frees — still blocked.
+    r = client.post("/check_availability", headers=admin, json={
+        "check_in_date": "2027-03-11", "check_out_date": "2027-03-12", "check_in_time": "08:00"})
+    assert "201" not in r.json()["available_rooms"]
+
+
 def test_multi_booking_rejects_blocked_room(client, admin):
     blocks_service.create_block("room", room="202", start=_dt(2027, 3, 10), end=_dt(2027, 3, 13),
                                 reason="renovation", created_by="admin")

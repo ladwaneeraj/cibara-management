@@ -135,19 +135,22 @@ def _walkin_interval(r: dict, window_start: datetime, window_end: datetime) -> t
 
 # ------------------------------------------------------------------ public API
 def occupied_intervals(pool_rooms, window_start: datetime, window_end: datetime, *,
-                       now: datetime, exclude_booking_id=None) -> dict:
+                       now: datetime, exclude_booking_id=None, gap_minutes=None) -> dict:
     """Busy intervals overlapping the window, per pool room.
 
     Returns ``{room: [(start, end, kind), ...]}`` for every room in
     ``pool_rooms`` (empty list when free). For kind in {"web", "date_only",
     "walkin"} ``end`` already includes the cleaning gap; a block is reported as
     ``(window_start, window_end, "block")`` with no gap.
+
+    ``gap_minutes`` overrides the configured cleaning gap; the desk passes 0 so a
+    room is offered the moment its occupant's 24h window ends (no turnover buffer).
     """
     pool = [str(r) for r in pool_rooms]
     pool_set = set(pool)
     ws, we = _aware(window_start), _aware(window_end)
     now = _aware(now)
-    gap = timedelta(minutes=_gap_minutes())
+    gap = timedelta(minutes=_gap_minutes() if gap_minutes is None else max(0, int(gap_minutes)))
     out = {r: [] for r in pool}
 
     # 1. Bookings. Gate only on check_in_date <= window end: a booking starting

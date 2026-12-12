@@ -40,22 +40,6 @@ def _digits(mobile):
     return d[-10:] if len(d) >= 10 else d
 
 
-def _occupied_blocks_window(room_data, check_in, check_out):
-    """True if an occupied room's stay overlaps the [check_in, check_out) window.
-
-    The stay span is the renewal clock (nights charged so far) OR the longer
-    booked span stamped as `held_until` when the guest checked in from a
-    multi-night booking — so a later night of an ongoing booked stay is not
-    offered as free. check_in/check_out are naive IST dates (from strptime).
-    Reuses the canonical occupied-span logic in availability_service.
-    """
-    ws = IST.localize(check_in)
-    we = IST.localize(check_out)
-    start, end, _ = availability_service._walkin_interval(room_data, ws, we)
-    end = max(end, datetime.now(IST))   # an overstaying guest is still in the room
-    return start < we and end > ws
-
-
 def _guest_booking_conflict(guest_mobile, check_in_date, check_out_date, ignore_id=None):
     """Room of an existing live booking for the SAME guest (by mobile) whose
     stay overlaps [check_in_date, check_out_date), or None. Stops two staff
@@ -667,43 +651,19 @@ def create_multi_booking():
                 "is_ac": bool(r.get("is_ac", False)),
             })
 
-        # Same overlap check as /check_availability, scoped to just the
-        # rooms being requested — reject the whole submission if any of
-        # them are already booked/occupied for this date range.
-        bookings_stream = (
-            bookings_ref
-            .where("check_out_date", ">=", check_in.strftime("%Y-%m-%d"))
-            .where("check_in_date",  "<=", check_out.strftime("%Y-%m-%d"))
-            .stream()
-        )
-        conflicting = set()
-        for booking_doc in bookings_stream:
-            b = booking_doc.to_dict()
-            # Match /check_availability: expired holds don't block; a live
-            # pending_payment hold still does.
-            if b.get("status") in ("cancelled", "checked_in", "expired"):
-                continue
-            if b.get("room") not in seen_rooms:
-                continue
-            b_ci = datetime.strptime(b["check_in_date"], "%Y-%m-%d")
-            b_co = datetime.strptime(b["check_out_date"], "%Y-%m-%d")
-            if check_in < b_co and check_out > b_ci:
-                conflicting.add(b["room"])
-
-        # An occupied room blocks any window its stay overlaps (renewal clock or
-        # the longer booked span via held_until), not only same-day check-ins —
-        # otherwise a later night of an ongoing booked stay could be re-booked.
-        for room_doc in rooms_ref.stream():
-            if room_doc.id not in seen_rooms:
-                continue
-            room_data = room_doc.to_dict()
-            if room_data.get("status") == "occupied" and _occupied_blocks_window(
-                    room_data, check_in, check_out):
-                conflicting.add(room_doc.id)
-
-        # A blocked room (maintenance/hold) can't be booked by staff either.
-        conflicting |= seen_rooms & blocks_service.active_blocked_rooms(
-            IST.localize(check_in), IST.localize(check_out))
+        # Same overlap check as /check_availability (the shared web engine),
+        # scoped to just the rooms being requested — reject the whole submission
+        # if any is occupied at the requested check-in TIME. Real 24h windows,
+        # no cleaning gap at the desk; covers bookings, walk-ins and blocks.
+        try:
+            _hh, _mm = (int(x) for x in str(check_in_time).strip()[:5].split(":"))
+            win_start = check_in.replace(hour=_hh, minute=_mm)
+            win_end = check_out.replace(hour=_hh, minute=_mm)
+        except (TypeError, ValueError):
+            win_start, win_end = check_in, check_out
+        busy = availability_service.occupied_intervals(
+            list(seen_rooms), win_start, win_end, now=datetime.now(IST), gap_minutes=0)
+        conflicting = {r for r, ivs in busy.items() if ivs}
 
         if conflicting:
             return jsonify(success=False, message="Room(s) already booked for these dates: " + ", ".join(sorted(conflicting)))
@@ -1573,58 +1533,22 @@ def check_availability():
         except (TypeError, ValueError):
             win_start, win_end = check_in, check_out
 
-        # Only fetch bookings whose check_out_date is on or after our check_in,
-        # and check_in_date is on or before our check_out — i.e. potential overlaps only.
-        # This avoids streaming the whole collection. Add a small backward buffer (1 day)
-        # so same-day bookings are always caught.
-        query_from = (check_in - timedelta(days=1)).strftime("%Y-%m-%d")
-        bookings_stream = (
-            bookings_ref
-            .where("check_out_date", ">=", check_in.strftime("%Y-%m-%d"))
-            .where("check_in_date",  "<=", check_out.strftime("%Y-%m-%d"))
-            .stream()
-        )
-        booked_rooms = set()
-        # Latest check-out among overlapping bookings per room → when it frees up.
-        booked_until = {}
+        # Availability via the shared web engine, so the desk matches the website
+        # search exactly: every booking and walk-in occupies its real 24h time
+        # window ([check-in + 24h*nights]), not just its calendar dates. A room
+        # whose occupant leaves before the new check-in TIME is offered for
+        # same-day turnover; a reservation departing that afternoon no longer
+        # frees the room for a morning arrival. No cleaning gap at the desk.
+        now = datetime.now(IST)
+        all_room_ids = [d.id for d in rooms_ref.stream()]
+        busy = availability_service.occupied_intervals(
+            all_room_ids, win_start, win_end, now=now, gap_minutes=0)
+        booked_rooms = {r for r, ivs in busy.items() if ivs}
+        # Date a blocked room frees up (its latest occupant end) for the UI label.
+        booked_until = {r: max(e for _s, e, _k in ivs).strftime("%Y-%m-%d")
+                        for r, ivs in busy.items() if ivs}
 
-        for booking_doc in bookings_stream:
-            booking = booking_doc.to_dict()
-
-            # expired = abandoned web hold (lapsed, never paid) → room is free.
-            # pending_payment is a LIVE hold (guest paying now) → still blocks.
-            if booking.get("status") in ["cancelled", "checked_in", "expired"]:
-                continue
-
-            booking_check_in  = datetime.strptime(booking["check_in_date"],  "%Y-%m-%d")
-            booking_check_out = datetime.strptime(booking["check_out_date"], "%Y-%m-%d")
-
-            if check_in < booking_check_out and check_out > booking_check_in:
-                booked_rooms.add(booking["room"])
-                prev = booked_until.get(booking["room"])
-                if prev is None or booking["check_out_date"] > prev:
-                    booked_until[booking["room"]] = booking["check_out_date"]
-
-        # Read all rooms ONCE — reuse for both occupied-status check and full list
-        all_room_docs = list(rooms_ref.stream())
-
-        # An occupied room blocks the new booking only when its stay (renewal
-        # clock, or the longer booked span via held_until) actually overlaps the
-        # requested window. With an expected check-in time this allows same-day
-        # turnover — a room whose current 24h stay ends before the new check-in
-        # is offered; without a time it falls back to the whole-day window.
-        for room_doc in all_room_docs:
-            room_data = room_doc.to_dict()
-            if room_data.get("status") == "occupied" and _occupied_blocks_window(
-                    room_data, win_start, win_end):
-                booked_rooms.add(room_doc.id)
-
-        all_rooms      = [room_doc.id for room_doc in all_room_docs]
-        # Blocked rooms (maintenance/hold) are not available to staff either.
-        booked_rooms |= blocks_service.active_blocked_rooms(
-            IST.localize(check_in), IST.localize(check_out))
-
-        available_rooms = [room for room in all_rooms if room not in booked_rooms]
+        available_rooms = [r for r in all_room_ids if r not in booked_rooms]
         available_rooms.sort(key=lambda r: (int(r) if r.isdigit() else float('inf'), r))
 
         return jsonify(success=True, available_rooms=available_rooms, booked_until=booked_until)

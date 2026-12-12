@@ -6345,7 +6345,12 @@ function bindTimeButton(btnId, hiddenId, def) {
   if (btn.dataset.bound) return;
   btn.dataset.bound = "1";
   btn.addEventListener("click", () => {
-    openClockPicker(hid.value || def || "", (v) => { hid.value = v; paint(); });
+    openClockPicker(hid.value || def || "", (v) => {
+      hid.value = v; paint();
+      // The clock picker sets .value directly, which fires no event — dispatch
+      // one so listeners (e.g. availability re-fetch) react to the new time.
+      hid.dispatchEvent(new Event("change", { bubbles: true }));
+    });
   });
 }
 

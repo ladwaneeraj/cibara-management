@@ -33,6 +33,12 @@ from services.mmt_ingest_service import _ordered_candidates
 
 _BUSY_STATUSES = {"confirmed", "pending_payment"}
 _DEFAULT_GAP_MINUTES = 120
+# A booking that started more than this many days before the window can no
+# longer overlap it, so the scan is floored here instead of reading the whole
+# (ever-growing) booking history on every availability check.
+# shortcut: assumes no stay longer than _MAX_STAY_DAYS days; raise it if the
+# lodge ever books longer stays, or a long booking could be missed (overbooking).
+_MAX_STAY_DAYS = 180
 
 
 # --------------------------------------------------------------------- helpers
@@ -160,7 +166,10 @@ def occupied_intervals(pool_rooms, window_start: datetime, window_end: datetime,
     # missing/empty, which would silently report a busy room as free. Precise
     # overlap is filtered in Python.
     last_day = we.strftime("%Y-%m-%d")
-    for doc in config.bookings_ref.where("check_in_date", "<=", last_day).stream():
+    first_day = (ws - timedelta(days=_MAX_STAY_DAYS)).strftime("%Y-%m-%d")
+    for doc in (config.bookings_ref
+                .where("check_in_date", ">=", first_day)
+                .where("check_in_date", "<=", last_day).stream()):
         if exclude_booking_id is not None and doc.id == exclude_booking_id:
             continue
         b = doc.to_dict() or {}

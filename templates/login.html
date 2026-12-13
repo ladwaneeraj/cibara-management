@@ -18,6 +18,12 @@
     <script src="{{ asset_url('error-monitor.js') }}"></script>
     <script>
       if ('serviceWorker' in navigator) {
+        var cibaraSwRefreshed = false;
+        navigator.serviceWorker.addEventListener('controllerchange', function () {
+          if (cibaraSwRefreshed) return;
+          cibaraSwRefreshed = true;
+          window.location.reload();
+        });
         window.addEventListener('load', function () {
           navigator.serviceWorker.register('/sw.js').catch(function (err) {
             console.warn('SW registration failed:', err);

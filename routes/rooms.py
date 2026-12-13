@@ -28,6 +28,7 @@ from config import (
     snap_to_exempt_band, EXEMPT_BAND_TARGET,
 )
 from services import payment_service, customer_service, expense_service, bills_service
+from services import inventory_service
 from services import system_alerts
 from services.gst_lock_service import is_month_locked
 from services.auth_service import requires_permission, login_required
@@ -2075,6 +2076,10 @@ def add_on():
         batch.commit()
 
         invalidate_rooms_and_totals()
+
+        # Decrement counter stock for tracked items (Water 2L/1L). Best-effort,
+        # by item name — a no-op for AC / Extra Bed / anything not in inventory.
+        inventory_service.decrement_by_name(item, quantity)
 
         # --- Dual-write: payments collection ---
         _addon_payload = {

@@ -16,6 +16,7 @@ import pytz
 import base64
 
 from services import payment_service, customer_service, pdf_service, expense_service, bills_service, expense_presets_service, ocr_service
+from services import inventory_service, cash_service
 from services import rate_segments
 
 # Configure logging
@@ -312,6 +313,9 @@ try:
     pdf_service.init(db)
     expense_service.init(db)
     expense_presets_service.init(db)
+    # Counter stock (Water 2L/1L) + end-of-day cash closure / takeaway / handover.
+    inventory_service.init(db)
+    cash_service.init(db)
     # OCR — Gemini client. init() reads GEMINI_API_KEY from env; if it's
     # absent the service stays disabled and the /ocr endpoints return
     # {"success": False, "reason": "ocr_disabled"} instead of crashing.
@@ -3439,6 +3443,32 @@ def create_credit_note(
             except Exception as _ie:
                 logger.warning(f"create_credit_note: idempotency lookup failed: {_ie}")
 
+        # §8.3 fix: cap cumulative credit against one invoice at its value. A CN
+        # that would push total credit past the invoice total reverses more tax
+        # than was ever charged, so refuse it. Enforced only when the invoice
+        # value is known (>0). A genuine idempotent retry already returned above,
+        # so re-issuing the SAME CN is never blocked here.
+        # shortcut: non-transactional (TOCTOU); fine for single-instance,
+        # admin-only CN issuance. Make it a transaction if ever multi-instance.
+        try:
+            _invoice_total = float(bill_data.get("total_amount") or 0)
+        except (TypeError, ValueError):
+            _invoice_total = 0.0
+        if _invoice_total > 0:
+            try:
+                _prior_credit = 0.0
+                for _snap in credit_notes_ref.where("against_bill_id", "==", bill_id).stream():
+                    _prior_credit += float((_snap.to_dict() or {}).get("credit_amount_total") or 0)
+                if _prior_credit + float(credit_total or 0) > _invoice_total + 0.5:
+                    logger.error(
+                        f"create_credit_note: REFUSED — cumulative credit "
+                        f"{_prior_credit + float(credit_total or 0):.2f} would exceed invoice "
+                        f"value {_invoice_total:.2f} for bill {bill_id} (§8.3)"
+                    )
+                    return None
+            except Exception as _cap_e:
+                logger.warning(f"create_credit_note: cumulative-cap check skipped: {_cap_e}")
+
         cn_id     = _uuid.uuid4().hex
         # cn_number is minted ATOMICALLY with the CN write below
         # (allocate_and_write_credit_note) so the CN/ series can't gap if the
@@ -3449,24 +3479,16 @@ def create_credit_note(
 
         gst_rate = int(bill_data.get("gst_rate", 0) or 0)
 
-        # G1 (CN side): route the credit GST to the correct tax head based on
-        # the original bill's place of supply. Callers pass (cgst, sgst) from
-        # compute_credit_components which always returns the half-split; if the
-        # bill is inter-state we re-route those into igst here so the CN
-        # reverses the same tax head that was charged on the invoice.
+        # §8.2 fix: a lodge invoice is ALWAYS intra-Karnataka CGST+SGST (place of
+        # supply = the hotel, KA-29 — see PLACE_OF_SUPPLY_CODE above), so every
+        # credit note reverses the SAME heads, never IGST, whatever the
+        # recipient's own state. The recipient's state stays in the BILL TO /
+        # GSTR-1 recipient details below; it must never flip the tax head.
         _rcpt_state_code = (bill_data.get("recipient_state_code") or "29")
         _rcpt_state_code = str(_rcpt_state_code).strip() or "29"
-        _is_inter_state_cn = _rcpt_state_code != "29"
-        _cgst_in = float(credit_cgst or 0)
-        _sgst_in = float(credit_sgst or 0)
-        if _is_inter_state_cn:
-            _cn_cgst = 0.0
-            _cn_sgst = 0.0
-            _cn_igst = round(_cgst_in + _sgst_in, 2)
-        else:
-            _cn_cgst = _cgst_in
-            _cn_sgst = _sgst_in
-            _cn_igst = 0.0
+        _cn_cgst = float(credit_cgst or 0)
+        _cn_sgst = float(credit_sgst or 0)
+        _cn_igst = 0.0
 
         _rcpt_state = (bill_data.get("recipient_state") or "Karnataka")
 
@@ -3494,9 +3516,10 @@ def create_credit_note(
             "credit_amount_total": int(round(credit_total or 0)),
             "gst_rate":            gst_rate,
             "sac_or_hsn":          "9963",
-            # Place of supply mirrors the original bill — used by GSTR-1
-            # export to bucket the CN into the right destination state.
-            "place_of_supply":     f"{_rcpt_state} ({_rcpt_state_code})",
+            # Place of supply mirrors the original bill: this property's supplies
+            # are always intra-Karnataka (KA-29), so a CGST+SGST credit note's
+            # place of supply is the supplier state, not the recipient's (§8.2).
+            "place_of_supply":     f"{PLACE_OF_SUPPLY_STATE} ({PLACE_OF_SUPPLY_CODE})",
             "created_at":          now_iso,
             "created_by":          actor or "system",
             "pdf_url":             "",

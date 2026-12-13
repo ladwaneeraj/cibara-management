@@ -72,6 +72,11 @@
       // credit (settle_later.use) and writing it off (settlement.manage)
       // stay admin-only.
       "settlement.collect",
+      // End-of-day cash closure + shift handover, and selling counter stock
+      // (water). Recording a cash takeaway (cash.takeaway) and editing stock /
+      // price (inventory.manage) stay admin-only.
+      "cash.closure",
+      "inventory.sell",
       // Browse expense history across any date range — dedicated
       // expenses-only view (routes/reports.py /expenses/browse). The one
       // deliberate exception to the manager's 3-day visibility window;

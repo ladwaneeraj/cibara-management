@@ -563,17 +563,20 @@ For each: write the facade, add a parity test, then build the screen.
 ## 8. Known issues found in the legacy code (NOT changed — logic preserved)
 
 Fixing these changes accounting behaviour; each needs an owner decision and its own test.
+**1–4 FIXED 2026-12-11 (owner-approved); regression guards in
+`backend/tests/test_section8_accounting_bugs.py`. 5 & 6 remain open.**
 
-1. `/collect_settlement`: the Section-34 credit-note check runs **after** the payment,
-   totals and settlement are committed; the client's "acknowledge & retry" then gets
-   `ALREADY_PAID`, so the bill is never updated and no credit note is issued. (The new UI
-   shows the warning and does not retry.)
-2. `config.create_credit_note` routes tax to **IGST** when `recipient_state_code != "29"`,
-   unlike every other path (always CGST+SGST, place of supply KA-29).
-3. Total credit across several credit notes on one invoice is not capped at the invoice value.
-4. `/add_bill_payment` with `discount_type="credit_note"` both rewrites the bill's GST and
-   issues a credit note for the same amount, and skips the month-lock check; its
-   "needs GSTIN or reason" check runs after the writes.
+1. ✅ FIXED. `/collect_settlement` now runs the Section-34 window + GSTIN/reason checks
+   **before** the payment/settlement is committed, so the acknowledge-and-retry collects the
+   balance and issues the credit note (was: committed first, retry hit `ALREADY_PAID`).
+2. ✅ FIXED. `config.create_credit_note` now always reverses CGST+SGST (place of supply =
+   the hotel, KA-29), never IGST — matching every other bill path.
+3. ✅ FIXED. `config.create_credit_note` refuses a CN that would push cumulative credit
+   against one invoice past the invoice value.
+4. ✅ FIXED. `/add_bill_payment` with `discount_type="credit_note"` no longer rewrites the
+   filed invoice's GST (the CN alone reverses the tax — no double reversal), and validates
+   "needs GSTIN or reason" **before** any write. (The CN path is the lawful way to adjust a
+   filed/locked month, so it intentionally does not hit the financial-discount month lock.)
 5. `recompute_bill_gst` and `/edit_bill_room_price` read `bill.pre_transfer_charges`, which
    checkout never writes top-level → transferred stays re-price all nights at the final rate.
 6. `/reports`: `checkins` counts only rooms occupied *now*; `renewals` can double count.

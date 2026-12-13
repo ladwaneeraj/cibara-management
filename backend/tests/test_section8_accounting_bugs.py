@@ -23,13 +23,8 @@ from config import create_credit_note, recompute_bill_gst
 
 
 # ── §8.2 — credit note mis-routes tax to IGST for an out-of-state recipient ──
-@pytest.mark.xfail(
-    reason="§8.2: create_credit_note routes CN tax to IGST when "
-           "recipient_state_code != '29'. Hotel accommodation place of supply "
-           "is ALWAYS the hotel (KA-29), so a CN must reverse CGST+SGST, never "
-           "IGST — like every other bill path (config.py ~1616).",
-    strict=False,
-)
+# §8.2 FIXED (owner-approved 2026-12-11): create_credit_note now always reverses
+# CGST+SGST (place of supply = the hotel, KA-29), never IGST. Regression guard.
 def test_section8_2_credit_note_is_cgst_sgst_not_igst_for_out_of_state():
     # A B2B recipient in Maharashtra (state 27). The original invoice charged
     # CGST+SGST (place of supply KA-29); the credit note must reverse the same.
@@ -60,12 +55,8 @@ def test_section8_2_credit_note_is_cgst_sgst_not_igst_for_out_of_state():
 
 
 # ── §8.3 — total credit across CNs on one invoice isn't capped at its value ──
-@pytest.mark.xfail(
-    reason="§8.3: nothing caps the sum of credit notes against one invoice at "
-           "the invoice value. Two full-value CNs on a ₹1,200 bill both succeed, "
-           "so ₹2,400 of credit is issued against ₹1,200 of supply.",
-    strict=False,
-)
+# §8.3 FIXED (owner-approved 2026-12-11): create_credit_note refuses a CN that
+# pushes cumulative credit past the invoice value. Regression guard.
 def test_section8_3_cumulative_credit_capped_at_invoice_value():
     bill_data = {
         "bill_number": "CC/2026/10/00083",
@@ -121,16 +112,9 @@ def test_section8_5_transferred_stay_keeps_pre_transfer_rates_on_recompute():
 
 
 # ── §8.1 — /collect_settlement commits the money before the Section-34 check ──
-@pytest.mark.xfail(
-    reason="§8.1: /collect_settlement commits the payment + totals + settlement "
-           "(batch.commit, routes/settlements.py:284) BEFORE the Section-34 "
-           "credit-note window check (:418). A CN-discount on an invoice past the "
-           "30-Nov deadline returns 409 section34_warning with the settlement "
-           "ALREADY marked paid; the client's acknowledge-and-retry then trips the "
-           "ALREADY_PAID guard (:171), so the bill is never updated and no credit "
-           "note is ever issued.",
-    strict=False,
-)
+# §8.1 FIXED (owner-approved 2026-12-11): the Section-34 window + GSTIN/reason
+# checks now run BEFORE the settlement is committed, so the acknowledge-and-retry
+# collects the balance and issues the CN. Regression guard.
 def test_section8_1_collect_settlement_acknowledge_retry_issues_credit_note(client, admin):
     from tests.conftest import DB
     from tests.test_parity import V2Driver
@@ -171,15 +155,9 @@ def test_section8_1_collect_settlement_acknowledge_retry_issues_credit_note(clie
 
 
 # ── §8.4 — /add_bill_payment credit_note discount reverses the tax twice ──────
-@pytest.mark.xfail(
-    reason="§8.4: /add_bill_payment with discount_type='credit_note' BOTH rewrites "
-           "the invoice's own GST (recompute_bill_gst on the post-discount folio, "
-           "routes/billing.py:1426) AND issues a credit note for the same discount "
-           "(:1512) — the output tax is reversed twice. It also skips the GST "
-           "month-lock check on that path and runs its 'needs GSTIN or reason' "
-           "validation only after every write.",
-    strict=False,
-)
+# §8.4 FIXED (owner-approved 2026-12-11): the credit_note discount path no longer
+# rewrites the filed invoice's GST (the CN alone reverses the tax), and validates
+# before any write. Regression guard.
 def test_section8_4_add_bill_payment_credit_note_reverses_tax_once(client, admin):
     from tests.conftest import DB
     from tests.test_parity import V2Driver

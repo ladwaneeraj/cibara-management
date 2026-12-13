@@ -126,6 +126,15 @@ PERMISSIONS = frozenset(
         "customer_doc.download",
         "customer_doc.remove",
         "quick_actions.use",
+        # End-of-day cash closure + shift handover (desk task: admin + manager).
+        # Recording who took the day's cash home is money LEAVING custody, so
+        # it is split out and kept admin-only, like staff.pay.account.
+        "cash.closure",
+        "cash.takeaway",
+        # Counter stock (Water 2L/1L, …). Selling is a desk task (admin +
+        # manager); editing items / price / restock is admin-only.
+        "inventory.sell",
+        "inventory.manage",
         # Expense presets — admin-curated quick-pick tiles per category.
         # Read is open to every authenticated user (so operators can render
         # tiles in the expense modal); editing requires this permission.
@@ -243,6 +252,11 @@ ROLE_PERMISSIONS: dict[str, FrozenSet[str]] = {
             # Collect a pending balance from a returning guest (the check-in
             # banner and the Pending Payments list).
             "settlement.collect",
+            # End-of-day cash closure + shift handover, and selling counter
+            # stock (water). Recording a cash takeaway and editing stock/price
+            # stay admin-only (cash.takeaway / inventory.manage).
+            "cash.closure",
+            "inventory.sell",
             # Browse expense history across any date range (dedicated
             # expenses-only view — see routes/reports.py /expenses/browse).
             # This is the one deliberate exception to MANAGER_VISIBLE_DAYS:

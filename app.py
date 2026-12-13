@@ -11,6 +11,7 @@ from routes.billing import billing_bp
 from routes.settlements import settlements_bp
 from routes.reports import reports_bp
 from routes.expense_presets import expense_presets_bp
+from routes.cash import cash_bp
 from routes.ocr import ocr_bp
 from routes.customers import customers_bp
 from routes.utils import utils_bp
@@ -422,6 +423,7 @@ app.register_blueprint(billing_bp,     url_prefix="")
 app.register_blueprint(settlements_bp, url_prefix="")
 app.register_blueprint(reports_bp,     url_prefix="")
 app.register_blueprint(expense_presets_bp, url_prefix="")
+app.register_blueprint(cash_bp,            url_prefix="")  # /cash/*, /inventory/*
 app.register_blueprint(ocr_bp,             url_prefix="")
 app.register_blueprint(customers_bp,   url_prefix="")
 app.register_blueprint(utils_bp,       url_prefix="")

@@ -1479,6 +1479,20 @@ def add_bill_payment():
             return jsonify(success=False,
                            message=f"Amount ₹{amount} exceeds net payable ₹{net_payable} after discount")
 
+        # §8.4 fix: decide the Section-34 CN-discount path up front and validate
+        # it BEFORE any write, so a missing GSTIN/reason rejects the request
+        # without having already taken money or mutated the bill.
+        _cn_discount = (discount > 0 and discount_type == "credit_note"
+                        and bool(bill_data.get("bill_number")))
+        _has_gstin = bool((bill_data.get("recipient_gstin") or "").strip())
+        if _cn_discount and not _has_gstin and not discount_reason:
+            return jsonify(
+                success=False,
+                message=("CN-discount requires either a B2B recipient with a "
+                         "GSTIN OR a discount_reason describing why the discount "
+                         "was agreed at/before time of supply (Section 15(3)(b))."),
+            )
+
         # ── Build bill update ─────────────────────────────────────────────────
         bill_update = {}
         if amount > 0:
@@ -1501,9 +1515,15 @@ def add_bill_payment():
             # This used to guard on `if _gst_rate > 0`, which meant a discount
             # on a bill whose modal rate was 0 silently left every GST field
             # untouched, and never rewrote daily_folio at all.
-            _rebuilt = dict(bill_data)
-            _rebuilt["discounts"] = new_total_discounts
-            bill_update.update(recompute_bill_gst(_rebuilt))
+            # §8.4 fix: only a "financial" discount rewrites the invoice's GST.
+            # A Section-34 "credit_note" discount leaves the filed invoice's tax
+            # fields frozen — the CN issued below is the document that reverses
+            # the tax, so recomputing here too would reverse it twice. The
+            # discount is still recorded (above) so the balance stays correct.
+            if discount_type == "financial":
+                _rebuilt = dict(bill_data)
+                _rebuilt["discounts"] = new_total_discounts
+                bill_update.update(recompute_bill_gst(_rebuilt))
 
         new_balance = current_balance - amount - discount
         bill_update["balance"] = new_balance
@@ -1577,18 +1597,8 @@ def add_bill_payment():
                 f"(type={discount_type}, bad_debt={is_bad_debt and discount_type == 'financial'})"
             )
 
-            # ── Issue Section 34 CN if requested ─────────────────────────────
-            if discount_type == "credit_note" and bill_data.get("bill_number"):
-                _has_gstin = bool((bill_data.get("recipient_gstin") or "").strip())
-                if not _has_gstin and not discount_reason:
-                    return jsonify(
-                        success=False,
-                        message=("CN-discount requires either a B2B "
-                                 "recipient with a GSTIN OR a "
-                                 "discount_reason describing why the "
-                                 "discount was agreed at/before time of "
-                                 "supply (Section 15(3)(b))."),
-                    )
+            # ── Issue Section 34 CN if requested (validated pre-write above) ──
+            if _cn_discount:
                 _tax, _cgst, _sgst = compute_credit_components(bill_data, discount)
                 _cn = create_credit_note(
                     bill_id=bill_id,

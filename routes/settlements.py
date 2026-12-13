@@ -214,6 +214,41 @@ def collect_settlement():
             "amount":           settlement.get("amount"),
             "discount_amount":  settlement.get("discount_amount", 0),
         }
+        # §8.1 fix: a CN-discount's GSTIN/reason and Section-34 window checks
+        # MUST run before any money is committed. They used to run only after
+        # batch.commit() below, so a 409 left the settlement already marked paid
+        # and the acknowledge-and-retry tripped ALREADY_PAID — the CN was never
+        # issued. Pre-flight against the linked bill here; the post-commit block
+        # keeps the same guards as a backstop and then actually mints the CN.
+        if discount_type == "credit_note" and discount_amount > 0:
+            _pf_bill = None
+            try:
+                for _b in bills_ref.where("settlement_id", "==", settlement_id).limit(1).stream():
+                    _pf_bill = _b.to_dict() or {}
+                    break
+            except Exception as _pe:
+                logger.warning(f"collect_settlement: pre-flight bill lookup failed: {_pe}")
+            if _pf_bill and _pf_bill.get("bill_number"):
+                _pf_gstin = bool((_pf_bill.get("recipient_gstin") or "").strip())
+                if not _pf_gstin and not (discount_reason or "").strip():
+                    return jsonify(success=False, message=(
+                        "CN-discount requires either a B2B recipient with a "
+                        "GSTIN on the bill OR a discount_reason describing why "
+                        "the discount was agreed at/before time of supply "
+                        "(Section 15(3)(b)).")), 400
+                _pf_inv_date = (_pf_bill.get("checkout_time") or "")[:10]
+                _pf_s34 = section_34_window_status(_pf_inv_date)
+                if _pf_s34.get("deadline") and not _pf_s34.get("in_window") and not ack_s34_late:
+                    return jsonify(
+                        success=False, section34_warning=True,
+                        section34_deadline=_pf_s34["deadline"].isoformat(),
+                        section34_days_overdue=abs(int(_pf_s34.get("days_left") or 0)),
+                        message=(f"Bill {_pf_bill.get('bill_number')} ({_pf_inv_date}) "
+                                 f"is past the Section 34(2) deadline "
+                                 f"(30 Nov {_pf_s34['deadline'].year}). "
+                                 "Re-submit with acknowledge_section34_window=true "
+                                 "to proceed.")), 409
+
         batch = db.batch()
 
         if discount_amount > 0:

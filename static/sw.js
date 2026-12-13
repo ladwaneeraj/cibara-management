@@ -9,7 +9,12 @@
  *   - Only same-origin GET requests are considered.
  *   - Navigations (HTML): network-first, fall back to a small offline page.
  *     Online users therefore always get fresh, correctly-authenticated HTML.
- *   - /static/ assets: stale-while-revalidate (they are versioned via ?v=).
+ *   - /static/ assets: network-first, cache only as an offline fallback. An
+ *     online device therefore always runs the freshly deployed JS/CSS — an
+ *     earlier stale-while-revalidate served the previous build first, so a
+ *     just-shipped button could be gated out by a stale permissions.js until
+ *     the user manually cleared site data. Correctness beats the SWR speed win
+ *     on these always-online front-desk devices.
  *   - Everything else (API responses, /uploads/, /firebase-config.js, POSTs,
  *     cross-origin Firebase calls): passed straight through to the network,
  *     never cached.
@@ -17,7 +22,7 @@
  * Bump CACHE_VERSION whenever this file or the precache list changes so old
  * caches are cleaned up on activate.
  */
-const CACHE_VERSION = 'v43';
+const CACHE_VERSION = 'v47';
 const CACHE = `cibara-static-${CACHE_VERSION}`;
 const OFFLINE_URL = '/static/offline.html';
 
@@ -61,20 +66,23 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Versioned static assets: stale-while-revalidate.
+  // Static assets: network-first, cache only as an offline fallback. Online
+  // devices always get the freshly deployed asset (no stale JS/CSS); the cache
+  // is refreshed on each success and used only when the network is unreachable.
   if (url.pathname.startsWith('/static/')) {
     event.respondWith(
       caches.open(CACHE).then(async (cache) => {
-        const cached = await cache.match(req);
-        const network = fetch(req)
-          .then((res) => {
-            if (res && res.status === 200 && res.type === 'basic') {
-              cache.put(req, res.clone());
-            }
-            return res;
-          })
-          .catch(() => cached);
-        return cached || network;
+        try {
+          const res = await fetch(req);
+          if (res && res.status === 200 && res.type === 'basic') {
+            cache.put(req, res.clone());
+          }
+          return res;
+        } catch (err) {
+          const cached = await cache.match(req);
+          if (cached) return cached;
+          throw err;
+        }
       })
     );
     return;

@@ -24,6 +24,15 @@
       // Register the service worker (root-scoped) after load so it never
       // blocks first paint. Failures are non-fatal — the app works without it.
       if ('serviceWorker' in navigator) {
+        // When a freshly deployed SW takes control, reload once so the new
+        // JS/CSS actually run — otherwise the page keeps the old assets until
+        // the user manually reloads (the "new button never shows up" bug).
+        var cibaraSwRefreshed = false;
+        navigator.serviceWorker.addEventListener('controllerchange', function () {
+          if (cibaraSwRefreshed) return;
+          cibaraSwRefreshed = true;
+          window.location.reload();
+        });
         window.addEventListener('load', function () {
           navigator.serviceWorker.register('/sw.js').catch(function (err) {
             console.warn('SW registration failed:', err);
@@ -1785,6 +1794,13 @@
                 <i class="fas fa-calendar-alt"></i><span>Calendar</span>
               </button>
             </div>
+            <!-- Quick Sale — walk-in counter sale (Water 2L/1L, …). Opens the
+                 sell sheet built by static/cash-closure.js. Desk staff only. -->
+            <button type="button" class="rooms-view-btn" id="quick-sale-btn"
+                    data-perm="inventory.sell" data-hide-roles="housekeeping"
+                    title="Quick sale (water, …)" style="flex:none;">
+              <i class="fas fa-tint"></i><span>Sell</span>
+            </button>
             <!-- "More" dropdown — Deep Check / Pending Payments.
                  Lives in the top row beside the Grid/Calendar switch so it
                  is reachable in both views. Same
@@ -1871,8 +1887,13 @@
 
         <!-- Transactions Tab Content -->
         <div class="tab-content hidden" id="transactions-tab">
-          <div class="section-title">
+          <div class="section-title" style="display:flex;align-items:center;justify-content:space-between;gap:.5rem;">
             <h2>Transactions</h2>
+            <button id="eod-close-btn" type="button" class="txn-add-expense-btn"
+                    data-perm="cash.closure" data-hide-roles="housekeeping"
+                    title="Shift close — count cash &amp; water, hand over">
+              <i class="fas fa-cash-register"></i> Shift Close
+            </button>
           </div>
 
           <!-- Date Range Filter -->
@@ -6964,6 +6985,7 @@
     <!-- revenue-protection.js removed — revenue visibility is now governed by
          the user's role (admin only). See data-perm="revenue.view" in markup. -->
     <script defer src="{{ asset_url('transaction-tracking.js') }}"></script>
+    <script defer src="{{ asset_url('cash-closure.js') }}"></script>
     <script defer src="{{ asset_url('room-cleaning.js') }}"></script>
     <!-- Manager photo check for rooms 200-228 (replaces the checklist for
          that role) and the inspection-photo viewer in room details. -->

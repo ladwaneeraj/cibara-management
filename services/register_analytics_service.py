@@ -33,6 +33,7 @@ CH_DIRECT = "Direct/Walk-in"
 CH_MMT = "MMT"
 CH_AGODA = "Agoda"
 CH_BOOKING = "Booking.com"
+CH_WEB = "Website"
 CH_OTHER = "Other"
 
 # Markers that take a stay out of every figure (same set routes/reports.py
@@ -92,6 +93,11 @@ def _source_channel(source) -> str | None:
         return CH_AGODA
     if s in ("booking.com", "bookingcom", "booking"):
         return CH_BOOKING
+    # First-party online bookings (guest website / Razorpay) are their OWN
+    # channel — not "Other". Without this, website revenue was invisible under
+    # a "Website" view and lumped into Other everywhere channel is shown.
+    if s in ("web", "website", "online", "razorpay"):
+        return CH_WEB
     if s in ("normal", "direct", "walkin", "walk-in", "walk.in", "hotel"):
         return CH_DIRECT
     return CH_OTHER

@@ -302,8 +302,12 @@ def analytics_web():
         hi = _iso(to_date + timedelta(days=1))
         events = _range(web_events_ref, "day", _iso(from_date), hi, _WEB_EVENT_FIELDS)
         booking_rows = _range(bookings_ref, "booking_date", _iso(from_date), hi, _WEB_BOOKING_FIELDS)
+        # A web booking counts once it is real — confirmed OR already checked
+        # in/out. The old "confirmed"-only filter dropped web stays the guest
+        # had since checked into, so their revenue read ₹0 in the web view.
+        _WEB_COUNTED = {"confirmed", "checked_in", "checked_out", "completed"}
         paid = [b for b in booking_rows
-                if b.get("booking_source") == "web" and b.get("status") == "confirmed"]
+                if b.get("booking_source") == "web" and b.get("status") in _WEB_COUNTED]
         payload = web_svc.compute_web_analytics(
             events, window_from=cache_key[1], window_to=cache_key[2], bookings=paid)
         _cache_put(cache_key, payload)

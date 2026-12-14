@@ -68,6 +68,14 @@ def test_channel_of_other_sources():
     assert channel_of({"booking_source": "normal", "payment_source": "ota"}) == "Other"
 
 
+def test_channel_of_website_is_its_own_channel():
+    # First-party online bookings are "Website", not "Other"/"Direct".
+    assert channel_of({"booking_source": "web"}) == "Website"
+    assert channel_of({"booking_source": "website"}) == "Website"
+    assert channel_of({"booking_source": "online"}) == "Website"
+    assert channel_of({"booking_source": "razorpay"}) == "Website"
+
+
 def test_reverted_and_voided_stays_excluded_no_double_count():
     bills = [
         {"id": "b1", "status": "completed", "superseded_by_revert": True,

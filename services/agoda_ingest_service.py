@@ -95,6 +95,7 @@ from services.mmt_ingest_service import (
     _decode_subject,
     _extract_html_body,
     _premium_pool,
+    apply_room_share,
 )
 
 logger = logging.getLogger(__name__)
@@ -547,13 +548,15 @@ def _pool_and_ac_for_agoda_type(room_type: str):
 
 
 def _assign_room(bookings_ref, rooms_ref, check_in_date, check_out_date,
-                 room_type, today_str, guest_count=1):
+                 room_type, today_str, guest_count=1, exclude=None):
     """
     Pick an available physical room for an Agoda booking from its type's pool.
 
     Mirrors mmt_ingest_service._assign_room (same half-open overlap rule and
     same-day walk-in exclusion) but uses the Agoda AC/Non-AC pool mapping.
-    Returns (room, is_ac, reason); room="" when nothing could be assigned.
+    `exclude` lists rooms already taken by other rooms of the SAME confirmation
+    in this run (not yet in Firestore). Returns (room, is_ac, reason); room=""
+    when nothing could be assigned.
     """
     from datetime import datetime as _dt
     pool, is_ac = _pool_and_ac_for_agoda_type(room_type)
@@ -573,7 +576,7 @@ def _assign_room(bookings_ref, rooms_ref, check_in_date, check_out_date,
     except ValueError:
         return ("", is_ac, "auto-assign skipped: unparsable stay dates")
 
-    booked: set[str] = set()
+    booked: set[str] = {str(r) for r in (exclude or ())}
     try:
         q = bookings_ref.where("check_out_date", ">=", check_in_date).stream()
         for d in q:
@@ -826,63 +829,78 @@ def ingest(*, dry_run: bool = False, force_days: int | None = None) -> dict:
                 summary["skipped_existing"] += 1
                 continue
 
-            booking = build_booking_from_agoda(parsed, now=datetime.now(IST))
-
-            _ci = booking.get("check_in_date") or ""
+            _ci = parsed.get("check_in_date") or ""
             if _ci and _ci < today_str:
                 summary["skipped_past"] += 1
                 continue
 
-            room, is_ac, assign_reason = _assign_room(
-                bookings_ref, rooms_ref,
-                booking.get("check_in_date"), booking.get("check_out_date"),
-                booking.get("room_type", ""), today_str,
-                booking.get("guest_count", 1),
-            )
-            if room:
-                booking["room"] = room
-                booking["is_ac"] = is_ac
-                booking["room_assigned"] = True
-            else:
-                # Carry is_ac from the type even when unassigned (AC vs Non-AC).
-                booking["is_ac"] = is_ac
-                if assign_reason:
-                    booking["needs_review"] = True
-                    booking.setdefault("review_reasons", []).append(assign_reason)
+            # ── ONE BOOKING PER ROOM ─────────────────────────────────────
+            # Agoda's "No. of Rooms" can be >1. Create one booking per room,
+            # assign DISTINCT physical rooms (exclude the ones already picked in
+            # this run), and split the money so the total reconciles.
+            n_rooms = int(parsed.get("room_qty") or 1)
+            picked: list[str] = []
+            for _i in range(n_rooms):
+                booking = build_booking_from_agoda(parsed, now=datetime.now(IST))
+                apply_room_share(booking, n_rooms, _i)
+                if n_rooms > 1:
+                    booking["room_index"] = _i
+                    booking["room_count"] = n_rooms
 
-            if booking.get("needs_review"):
-                summary["needs_review"] += 1
-                summary["messages"].append(
-                    f"{agoda_id} needs review: "
-                    f"{', '.join(booking.get('review_reasons') or [])} "
-                    f"| guest={parsed.get('guest_name')!r} "
-                    f"ci={parsed.get('check_in_date')!r} co={parsed.get('check_out_date')!r} "
-                    f"net={parsed.get('agoda_net_rate')!r} sell={parsed.get('agoda_sell_rate')!r}"
+                room, is_ac, assign_reason = _assign_room(
+                    bookings_ref, rooms_ref,
+                    booking.get("check_in_date"), booking.get("check_out_date"),
+                    booking.get("room_type", ""), today_str,
+                    booking.get("guest_count", 1), exclude=picked,
                 )
+                if room:
+                    booking["room"] = room
+                    booking["is_ac"] = is_ac
+                    booking["room_assigned"] = True
+                    picked.append(room)
+                else:
+                    # Carry is_ac from the type even when unassigned (AC vs Non-AC).
+                    booking["is_ac"] = is_ac
+                    if assign_reason:
+                        booking["needs_review"] = True
+                        booking.setdefault("review_reasons", []).append(assign_reason)
 
-            _room_label = (
-                f"room {booking['room']}{' AC' if booking.get('is_ac') else ''}"
-                if booking.get("room_assigned") else "unassigned"
-            )
-            if dry_run:
-                summary["created_ids"].append(
-                    f"(dry-run) {agoda_id} → {_room_label} [{parsed.get('room_type') or '?'}]"
+                if booking.get("needs_review"):
+                    summary["needs_review"] += 1
+                    summary["messages"].append(
+                        f"{agoda_id} needs review: "
+                        f"{', '.join(booking.get('review_reasons') or [])} "
+                        f"| guest={parsed.get('guest_name')!r} "
+                        f"ci={parsed.get('check_in_date')!r} co={parsed.get('check_out_date')!r} "
+                        f"net={parsed.get('agoda_net_rate')!r} sell={parsed.get('agoda_sell_rate')!r}"
+                    )
+
+                _room_label = (
+                    f"room {booking['room']}{' AC' if booking.get('is_ac') else ''}"
+                    if booking.get("room_assigned") else "unassigned"
                 )
+                _seq = f" [{_i + 1}/{n_rooms}]" if n_rooms > 1 else ""
+                if dry_run:
+                    summary["created_ids"].append(
+                        f"(dry-run) {agoda_id}{_seq} → {_room_label} "
+                        f"[{parsed.get('room_type') or '?'}]"
+                    )
+                    summary["created"] += 1
+                    continue
+
+                booking_id = str(uuid.uuid4())
+                booking["createdAt"] = datetime.now(IST).isoformat()
+                booking["bookedBy"] = "agoda-gmail-ingest"
+                booking["createdBy"] = "agoda-gmail-ingest"
+                bookings_ref.document(booking_id).set(booking)
                 summary["created"] += 1
-                continue
-
-            booking_id = str(uuid.uuid4())
-            booking["createdAt"] = datetime.now(IST).isoformat()
-            booking["bookedBy"] = "agoda-gmail-ingest"
-            booking["createdBy"] = "agoda-gmail-ingest"
-            bookings_ref.document(booking_id).set(booking)
-            summary["created"] += 1
-            summary["created_ids"].append(booking_id)
-            logger.info(
-                f"agoda_ingest: created booking {booking_id} for Agoda {agoda_id} "
-                f"({booking['guest_name']}, {booking['check_in_date']}, "
-                f"review={booking['needs_review']})"
-            )
+                summary["created_ids"].append(booking_id)
+                logger.info(
+                    f"agoda_ingest: created booking {booking_id} for Agoda {agoda_id}"
+                    f"{_seq} ({booking['guest_name']}, {booking['check_in_date']}, "
+                    f"room={booking.get('room') or '-'}, "
+                    f"review={booking['needs_review']})"
+                )
         except Exception as e:
             summary["errors"] += 1
             summary["messages"].append(f"Create failed for {agoda_id}: {e}")

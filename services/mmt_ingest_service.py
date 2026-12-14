@@ -427,11 +427,23 @@ def parse_voucher_html(html: str, *, subject: str = "", received_dt=None) -> dic
     adults = _search(r"TOTAL NO\.?\s*OF GUEST\(?S?\)?\s+(\d+)\s*Adult", text)
     parsed["guest_count"] = int(adults) if adults else 1
 
-    # Room type ("1 x Premium Rooms").
-    qty = _search(r"(\d+)\s*[xX]\s*[A-Za-z][A-Za-z ]*Rooms?", text)
+    # Room type ("1 x Premium Rooms") + TOTAL room count.
     rtype = _search(r"\d+\s*[xX]\s*([A-Za-z][A-Za-z ]*Rooms?)", text)
-    parsed["room_qty"] = int(qty) if qty else 1
     parsed["room_type"] = rtype.strip() if rtype else None
+    # Room COUNT — a 2-room voucher renders TWO "1 x <type>" blocks AND a
+    # "2 Room(s)" header. Reading only the FIRST "N x" token (the old bug)
+    # collapsed a multi-room voucher to one room/one booking. Sum every
+    # "N x <type>" quantity, cross-check the "N Room(s)" header, and take the
+    # larger so a room is never silently dropped.
+    _row_qtys = [int(n) for n in
+                 re.findall(r"(\d+)\s*[xX]\s*[A-Za-z][A-Za-z ]*Rooms?", text)]
+    _rows_total = sum(_row_qtys)
+    _hdr = _search(r"(\d+)\s*Room\(s\)", text)
+    _hdr_n = int(_hdr) if _hdr else 0
+    parsed["room_qty"] = max(_rows_total, _hdr_n, 1)
+    # A header/line-item disagreement means the count is uncertain → review.
+    parsed["_room_count_mismatch"] = bool(
+        _rows_total and _hdr_n and _rows_total != _hdr_n)
 
     parsed["booked_via"] = _search(r"BOOKED VIA\s+([A-Za-z]+)", text)
     parsed["booking_status"] = _search(r"BOOKING STATUS\s+([A-Za-z]+)", text)
@@ -491,6 +503,8 @@ def parse_voucher_html(html: str, *, subject: str = "", received_dt=None) -> dic
         reasons.append("unparsable check-out date")
     if parsed.get("invoice_amount") is None and parsed.get("property_gross_charges") is None:
         reasons.append("missing invoice amount")
+    if parsed.get("_room_count_mismatch"):
+        reasons.append("room count unclear (header vs line items differ)")
     parsed["needs_review"] = bool(reasons)
     parsed["review_reasons"] = reasons
     return parsed
@@ -596,6 +610,67 @@ def _compose_notes(parsed: dict) -> str:
     if parsed.get("nights"):
         bits.append(f"{parsed['nights']} night(s)")
     return " | ".join(bits)
+
+
+# ---------------------------------------------------------------------------
+# Multi-room money split
+# ---------------------------------------------------------------------------
+# A single OTA voucher can book several rooms (e.g. "2 Room(s)"). We create one
+# booking per room so availability and the register are correct, and split the
+# voucher's money across them so the settlement TOTAL still reconciles.
+#
+# shortcut: the split is EVEN across rooms, not the voucher's per-room breakup
+# table. The hotel invoices each room from its OWN tariff at checkout, so only
+# the settlement total has to match the OTA; per-room OTA figures are not used
+# for the guest invoice. Upgrade to the per-room breakup if OTA per-room revenue
+# reporting is ever needed.
+
+_SHARE_INT_FIELDS = ("total_amount", "balance", "ota_total_amount")
+_SHARE_FLOAT_FIELDS = ("ota_commission", "ota_commission_gst", "net_receivable",
+                       "tcs_amount", "tds_amount")
+
+
+def _split_amount(value, n: int, i: int, *, as_int: bool):
+    """i-th of n shares of `value`; any rounding remainder goes to share 0 so
+    the shares always sum back to `value` exactly."""
+    if n <= 1:
+        return value
+    if as_int:
+        v = int(round(float(value or 0)))
+        base = v // n
+        return base + (v - base * n if i == 0 else 0)
+    v = round(float(value or 0), 2)
+    share = round(v / n, 2)
+    return round(v - share * (n - 1), 2) if i == 0 else share
+
+
+def apply_room_share(booking: dict, n: int, i: int) -> None:
+    """Mutate `booking`'s money fields to this room's 1/n share (no-op if n<=1).
+    Used so a multi-room voucher's N bookings sum back to the voucher total."""
+    if n <= 1:
+        return
+    for k in _SHARE_INT_FIELDS:
+        booking[k] = _split_amount(booking.get(k, 0), n, i, as_int=True)
+    for k in _SHARE_FLOAT_FIELDS:
+        booking[k] = _split_amount(booking.get(k, 0), n, i, as_int=False)
+
+
+def _split_payable(payable, bookings: list[dict]) -> list[float]:
+    """Split one OTA payout across the rooms' bookings by net_receivable
+    (fallback even). Shares sum to `payable` exactly (remainder on the first)."""
+    payable = round(float(payable or 0), 2)
+    n = len(bookings)
+    if n <= 1:
+        return [payable]
+    weights = [max(float(b.get("net_receivable") or 0), 0.0) for b in bookings]
+    tot = sum(weights)
+    if tot > 0:
+        shares = [round(payable * w / tot, 2) for w in weights]
+    else:
+        each = round(payable / n, 2)
+        shares = [each] * n
+    shares[0] = round(shares[0] + round(payable - sum(shares), 2), 2)
+    return shares
 
 
 # ---------------------------------------------------------------------------
@@ -832,9 +907,13 @@ def _pool_and_ac_for_type(room_type: str):
 
 
 def _assign_room(bookings_ref, rooms_ref, check_in_date, check_out_date,
-                 room_type, today_str, guest_count=1):
+                 room_type, today_str, guest_count=1, exclude=None):
     """
     Pick an available physical room for an MMT booking from its type's pool.
+
+    `exclude` lists rooms already taken by OTHER rooms of the SAME voucher in
+    this run — they aren't in Firestore yet, so pass them here to stop a
+    multi-room voucher assigning the same physical room twice.
 
     Rooms are tried in guest-count preference order (see _ordered_candidates):
     doubles (<=2 guests) prefer 200/201/206, triples-and-up (>=3) prefer
@@ -861,7 +940,7 @@ def _assign_room(bookings_ref, rooms_ref, check_in_date, check_out_date,
     except ValueError:
         return ("", is_ac, "auto-assign skipped: unparsable stay dates")
 
-    booked: set[str] = set()
+    booked: set[str] = {str(r) for r in (exclude or ())}
     try:
         # Single inequality (check_out_date >= our check_in) keeps the query
         # index-simple; the precise overlap is filtered in Python.
@@ -998,16 +1077,19 @@ def _process_settlement(settlement, bookings_ref, summary, dry_run, seen_ids=Non
         # Never silently stamp "today" on a historical payout.
         sdate = txn_date or r.get("check_out") or _today
 
-        doc_id, bk = None, None
+        # A multi-room voucher has ONE booking per room, all sharing this id —
+        # fetch them ALL (not .limit(1)) so every room is settled, not just the
+        # first, and split the email's single payable across them.
+        docs = []
         try:
-            for d in bookings_ref.where("mmt_booking_id", "==", mmt_id).limit(1).stream():
-                doc_id, bk = d.id, d.to_dict()
+            for d in bookings_ref.where("mmt_booking_id", "==", mmt_id).stream():
+                docs.append((d.id, d.to_dict() or {}))
         except Exception as e:
             summary["settle_errors"] += 1
             summary["messages"].append(f"{mmt_id}: settlement lookup failed: {e}")
             continue
 
-        if not doc_id:
+        if not docs:
             # In a dry-run no bookings were written, so a voucher seen earlier
             # in this same run won't be in the DB yet — treat it as matchable
             # for an accurate preview.
@@ -1023,24 +1105,32 @@ def _process_settlement(settlement, bookings_ref, summary, dry_run, seen_ids=Non
                 f"voucher may not be ingested yet"
             )
             continue
-        if bk and bk.get("settlement_status") == "received":
-            summary["settle_skipped"] += 1
-            continue
-        if dry_run:
-            summary["settled"] += 1
-            summary["messages"].append(
-                f"(dry-run) would settle {mmt_id} ₹{payable} on {sdate}"
-            )
-            continue
 
-        res = apply_ota_settlement(doc_id, sdate, payable, utr=utr, source="email")
-        if res.get("ok") and not res.get("already"):
-            summary["settled"] += 1
-        elif res.get("already"):
-            summary["settle_skipped"] += 1
-        else:
-            summary["settle_errors"] += 1
-            summary["messages"].append(f"{mmt_id}: settle failed: {res.get('message')}")
+        # Split the payout across the rooms by net_receivable (stable across
+        # re-runs, so this stays idempotent). Shares sum to `payable` exactly.
+        shares = _split_payable(payable, [bk for _, bk in docs])
+        for (doc_id, bk), share in zip(docs, shares):
+            if bk.get("settlement_status") == "received":
+                summary["settle_skipped"] += 1
+                continue
+            if share <= 0:
+                # A zero-net room carries no payout — nothing to settle.
+                summary["settle_skipped"] += 1
+                continue
+            if dry_run:
+                summary["settled"] += 1
+                summary["messages"].append(
+                    f"(dry-run) would settle {mmt_id} ₹{share} on {sdate}"
+                )
+                continue
+            res = apply_ota_settlement(doc_id, sdate, share, utr=utr, source="email")
+            if res.get("ok") and not res.get("already"):
+                summary["settled"] += 1
+            elif res.get("already"):
+                summary["settle_skipped"] += 1
+            else:
+                summary["settle_errors"] += 1
+                summary["messages"].append(f"{mmt_id}: settle failed: {res.get('message')}")
 
 
 def ingest(*, dry_run: bool = False, force_days: int | None = None) -> dict:
@@ -1181,8 +1271,6 @@ def ingest(*, dry_run: bool = False, force_days: int | None = None) -> dict:
                 summary["skipped_existing"] += 1
                 continue
 
-            booking = build_booking_from_voucher(parsed, now=datetime.now(IST))
-
             # Only ingest CURRENT/FUTURE bookings — skip vouchers whose
             # check-in is already in the past (today is included). A voucher
             # for a stay that already happened shouldn't become an "upcoming"
@@ -1190,67 +1278,86 @@ def ingest(*, dry_run: bool = False, force_days: int | None = None) -> dict:
             # in historical test/old vouchers. Bookings with an unparsable
             # date (check_in_date == "") are NOT skipped — they're let through
             # flagged so nothing is silently dropped.
-            _ci = booking.get("check_in_date") or ""
+            _ci = parsed.get("check_in_date") or ""
             if _ci and _ci < today_str:
                 summary["skipped_past"] += 1
                 continue
 
-            # Auto-assign a physical room from the type's pool (Premium /
-            # Premium AC → 200–206) based on availability for the stay dates.
-            # Leaves the booking unassigned + flagged if the block is full.
-            room, is_ac, assign_reason = _assign_room(
-                bookings_ref, rooms_ref,
-                booking.get("check_in_date"), booking.get("check_out_date"),
-                booking.get("room_type", ""), today_str,
-                booking.get("guest_count", 1),
-            )
-            if room:
-                booking["room"] = room
-                booking["is_ac"] = is_ac
-                booking["room_assigned"] = True
-            elif assign_reason:
-                booking["needs_review"] = True
-                booking.setdefault("review_reasons", []).append(assign_reason)
+            # ── ONE BOOKING PER ROOM ─────────────────────────────────────
+            # A voucher may book several rooms (e.g. "2 Room(s)"). Create one
+            # booking each, assign DISTINCT physical rooms (pass the rooms
+            # already picked in this run as `exclude` so the same room is never
+            # used twice), and split the money so the settlement total still
+            # reconciles.
+            n_rooms = int(parsed.get("room_qty") or 1)
+            picked: list[str] = []
+            for _i in range(n_rooms):
+                booking = build_booking_from_voucher(parsed, now=datetime.now(IST))
+                apply_room_share(booking, n_rooms, _i)
+                if n_rooms > 1:
+                    booking["room_index"] = _i
+                    booking["room_count"] = n_rooms
 
-            if booking.get("needs_review"):
-                summary["needs_review"] += 1
-                # Surface WHICH critical fields failed to parse so the
-                # operator (and we) can see exactly what to fix, plus a peek
-                # at the values that DID parse for quick diagnosis.
-                summary["messages"].append(
-                    f"{mmt_id} needs review: "
-                    f"{', '.join(booking.get('review_reasons') or [])} "
-                    f"| guest={parsed.get('guest_name')!r} "
-                    f"ci={parsed.get('check_in_date')!r} "
-                    f"co={parsed.get('check_out_date')!r} "
-                    f"inv={parsed.get('invoice_amount')!r} "
-                    f"gstin={parsed.get('customer_gstin')!r}"
+                # Auto-assign a physical room from the type's pool (Premium /
+                # Premium AC → 200–206) based on availability for the stay
+                # dates. Leaves this room unassigned + flagged if the block is
+                # full.
+                room, is_ac, assign_reason = _assign_room(
+                    bookings_ref, rooms_ref,
+                    booking.get("check_in_date"), booking.get("check_out_date"),
+                    booking.get("room_type", ""), today_str,
+                    booking.get("guest_count", 1), exclude=picked,
                 )
+                if room:
+                    booking["room"] = room
+                    booking["is_ac"] = is_ac
+                    booking["room_assigned"] = True
+                    picked.append(room)
+                elif assign_reason:
+                    booking["needs_review"] = True
+                    booking.setdefault("review_reasons", []).append(assign_reason)
 
-            _room_label = (
-                f"room {booking['room']}{' AC' if booking.get('is_ac') else ''}"
-                if booking.get("room_assigned") else "unassigned"
-            )
-            if dry_run:
-                summary["created_ids"].append(
-                    f"(dry-run) {mmt_id} → {_room_label} "
-                    f"[{parsed.get('room_type') or '?'}]"
+                if booking.get("needs_review"):
+                    summary["needs_review"] += 1
+                    # Surface WHICH critical fields failed to parse so the
+                    # operator (and we) can see exactly what to fix, plus a
+                    # peek at the values that DID parse for quick diagnosis.
+                    summary["messages"].append(
+                        f"{mmt_id} needs review: "
+                        f"{', '.join(booking.get('review_reasons') or [])} "
+                        f"| guest={parsed.get('guest_name')!r} "
+                        f"ci={parsed.get('check_in_date')!r} "
+                        f"co={parsed.get('check_out_date')!r} "
+                        f"inv={parsed.get('invoice_amount')!r} "
+                        f"gstin={parsed.get('customer_gstin')!r}"
+                    )
+
+                _room_label = (
+                    f"room {booking['room']}{' AC' if booking.get('is_ac') else ''}"
+                    if booking.get("room_assigned") else "unassigned"
                 )
+                _seq = f" [{_i + 1}/{n_rooms}]" if n_rooms > 1 else ""
+                if dry_run:
+                    summary["created_ids"].append(
+                        f"(dry-run) {mmt_id}{_seq} → {_room_label} "
+                        f"[{parsed.get('room_type') or '?'}]"
+                    )
+                    summary["created"] += 1
+                    continue
+
+                booking_id = str(uuid.uuid4())
+                booking["createdAt"] = datetime.now(IST).isoformat()
+                booking["bookedBy"] = "mmt-gmail-ingest"
+                booking["createdBy"] = "mmt-gmail-ingest"
+                bookings_ref.document(booking_id).set(booking)
                 summary["created"] += 1
-                continue
-
-            booking_id = str(uuid.uuid4())
-            booking["createdAt"] = datetime.now(IST).isoformat()
-            booking["bookedBy"] = "mmt-gmail-ingest"
-            booking["createdBy"] = "mmt-gmail-ingest"
-            bookings_ref.document(booking_id).set(booking)
-            summary["created"] += 1
-            summary["created_ids"].append(booking_id)
-            logger.info(
-                f"mmt_ingest: created booking {booking_id} for MMT {mmt_id} "
-                f"({booking['guest_name']}, {booking['check_in_date']}, "
-                f"review={booking['needs_review']})"
-            )
+                summary["created_ids"].append(booking_id)
+                logger.info(
+                    f"mmt_ingest: created booking {booking_id} for MMT {mmt_id}"
+                    f"{_seq} ({booking['guest_name']}, {booking['check_in_date']}, "
+                    f"room={booking.get('room') or '-'}, "
+                    f"review={booking['needs_review']})"
+                )
         except Exception as e:
             summary["errors"] += 1
             summary["messages"].append(f"Create failed for {mmt_id}: {e}")

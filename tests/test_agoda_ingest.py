@@ -209,6 +209,31 @@ class TestAgodaParse(unittest.TestCase):
         self.assertEqual(agoda._agoda_ordered_candidates(pool, 3)[0], "202")
 
 
+class TestAgodaMultiRoom(unittest.TestCase):
+    def test_no_of_rooms_two_is_parsed(self):
+        html = _confirmation_html("Premium AC").replace(
+            "<td>No. of Rooms</td><td>1</td>",
+            "<td>No. of Rooms</td><td>2</td>")
+        p = agoda.parse_agoda_confirmation_html(html)
+        self.assertEqual(p["room_qty"], 2)
+
+    def test_room_share_conserves_money(self):
+        html = _confirmation_html("Premium AC").replace(
+            "<td>No. of Rooms</td><td>1</td>",
+            "<td>No. of Rooms</td><td>2</td>")
+        parsed = agoda.parse_agoda_confirmation_html(html)
+        parsed["_invoice_basis"] = "gross"
+        full = agoda.build_booking_from_agoda(parsed)
+        shares = []
+        for i in range(2):
+            b = agoda.build_booking_from_agoda(parsed)
+            agoda.apply_room_share(b, 2, i)
+            shares.append(b)
+        for k in ("total_amount", "ota_total_amount", "net_receivable",
+                  "ota_commission"):
+            self.assertAlmostEqual(sum(s[k] for s in shares), full[k], places=2)
+
+
 class TestAgodaBuildBooking(unittest.TestCase):
     def _build(self, basis):
         parsed = agoda.parse_agoda_confirmation_html(_confirmation_html("AC"))

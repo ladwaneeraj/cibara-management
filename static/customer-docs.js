@@ -306,11 +306,13 @@ window.initCheckoutDocAttach = function(mobile) {
   const newInput  = fileInput?.cloneNode(true);
   if (fileInput && newInput) fileInput.parentNode.replaceChild(newInput, fileInput);
 
-  // Button click → trigger the file picker (no `capture` attribute, so the
-  // OS shows a full sheet on mobile: Camera, Gallery, Files, etc.)
-  newBtn?.addEventListener('click', () => {
+  // Button click → offer both: Upload (pick a file / gallery) and Scan (open the
+  // camera via `capture`). Both feed the same file input, so the change handler
+  // below still auto-scans (deskew + magic colour) and stages into _checkoutTray.
+  newBtn?.addEventListener('click', (e) => {
     if (!_checkoutMobile) { _notify('No mobile number for this guest', 'warning'); return; }
-    document.getElementById('checkout-doc-file-input')?.click();
+    e.stopPropagation();
+    _showCheckoutDocChooser(newBtn);
   });
 
   // File(s) selected → add to pending strip (up to MAX_DOC_PHOTOS total)
@@ -340,6 +342,57 @@ window.initCheckoutDocAttach = function(mobile) {
     _renderCheckoutPendingStrip();
   });
 };
+
+// Small anchored menu: "Upload photo" (file/gallery) or "Scan with camera"
+// (opens the camera via the `capture` attribute). Both use the one checkout file
+// input, so selection runs the same auto-scan + staging handler above. On
+// desktop `capture` is ignored and both simply open the file dialog.
+function _showCheckoutDocChooser(anchor) {
+  document.getElementById('checkout-doc-chooser')?.remove();
+  const input = document.getElementById('checkout-doc-file-input');
+  if (!input) return;
+
+  const menu = document.createElement('div');
+  menu.id = 'checkout-doc-chooser';
+  menu.style.cssText = 'position:absolute;z-index:10000;background:#fff;border:1px solid #dde3f5;' +
+    'border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.15);padding:4px;min-width:170px;';
+
+  const mk = (icon, label, fn) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.style.cssText = 'display:flex;align-items:center;gap:.55rem;width:100%;padding:.55rem .7rem;' +
+      'border:0;background:none;cursor:pointer;font-size:.9rem;border-radius:6px;text-align:left;color:#1f2937;';
+    b.onmouseenter = () => { b.style.background = '#f0f4ff'; };
+    b.onmouseleave = () => { b.style.background = 'none'; };
+    const ic = document.createElement('i'); ic.className = 'fas ' + icon; ic.style.width = '16px';
+    const sp = document.createElement('span'); sp.textContent = label;
+    b.append(ic, sp);
+    b.addEventListener('click', () => { menu.remove(); fn(); });
+    return b;
+  };
+
+  menu.appendChild(mk('fa-upload', 'Upload photo', () => {
+    input.removeAttribute('capture');
+    input.click();
+  }));
+  menu.appendChild(mk('fa-camera', 'Scan with camera', () => {
+    input.setAttribute('capture', 'environment');
+    input.click();
+  }));
+
+  document.body.appendChild(menu);
+  const r = anchor.getBoundingClientRect();
+  menu.style.top  = (window.scrollY + r.bottom + 4) + 'px';
+  menu.style.left = (window.scrollX + Math.min(r.left, window.innerWidth - menu.offsetWidth - 8)) + 'px';
+
+  const off = (ev) => {
+    if (!menu.contains(ev.target) && ev.target !== anchor) {
+      menu.remove();
+      document.removeEventListener('click', off, true);
+    }
+  };
+  setTimeout(() => document.addEventListener('click', off, true), 0);
+}
 
 /**
  * Resize, enhance, and compress an image Blob to JPEG.
@@ -2265,10 +2318,19 @@ function _renderDocDetails() {
   const canEditNow = _viewerCanEdit && recs.length;
 
   let body = '';
+  let rescanBtn = '';
   if (!recs.length) {
     body = `<div class="doc-dp-empty">No ID details saved yet.</div>`;
   } else {
     const g = _mergeGuest(recs);
+    // Offer a re-scan only when a field is still blank — OCR fills blanks only,
+    // so there is nothing to fetch once every field is set.
+    const missing = !g.id_type || !g.id_number || !(g.dob || g.birth_year) || !g.guest_name;
+    if (canEditNow && missing) {
+      rescanBtn = `<div class="doc-dp-rescan-wrap"><button type="button" class="doc-dp-rescan" `
+        + `onclick="_docDetailsRescan(this)" title="Re-run OCR to fill the missing details">`
+        + `<i class="fas fa-sync-alt"></i> Fetch details</button></div>`;
+    }
     const age = _ageFrom(g.dob, g.birth_year);
     const dobStr = _fmtDob(g.dob) || (g.birth_year ? String(g.birth_year) : '');
     const facts = [];
@@ -2303,7 +2365,33 @@ function _renderDocDetails() {
   const inner = canEditNow
     ? `<div class="doc-dp-editable" onclick="_docDetailsEdit()" role="button" tabindex="0" title="Click to edit ID details">${body}</div>`
     : body;
-  host.innerHTML = `<div class="doc-dp-card">${inner}${foot}</div>`;
+  host.innerHTML = `<div class="doc-dp-card">${inner}${rescanBtn}${foot}</div>`;
+}
+
+// "Fetch details": re-run OCR on every active photo of this guest and fill any
+// BLANK ID fields. One call per photo (same per-doc endpoint as everything else);
+// the server fills blanks only, so a manual edit is never overwritten.
+async function _docDetailsRescan(btn) {
+  if (!_viewerMobile) return;
+  const recs = _viewerUrls.map(u => _viewerDocs[_docIdFromUrl(u)]).filter(Boolean)
+                          .filter(r => r.status !== 'removed');
+  if (!recs.length) return;
+  if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Fetching…'; }
+
+  try {
+    const results = await Promise.all(recs.map(r =>
+      apiFetch(`/api/v2/customers/${_viewerMobile}/id-docs/${r.id}/rescan`, { method: 'POST' })
+        .then(res => res.json())
+        .then(d => { if (d && d.success && d.document) _viewerDocs[r.id] = d.document; return d; })
+        .catch(() => null)));
+    const anyFilled = results.some(d => d && d.filled && d.filled.length);
+    const anyOk = results.some(d => d && d.success);
+    if (anyFilled) _notify('ID details updated', 'success');
+    else if (anyOk) _notify('No new details could be read', 'info');
+    else _notify('Could not fetch details — scanning may be unavailable', 'warning');
+  } finally {
+    _renderDocDetails();
+  }
 }
 
 // Edit mode: one consolidated identity. Saves to the front photo's record (or
@@ -2373,6 +2461,7 @@ async function _docDetailsSave(btn) {
 // they resolve whether or not this bundle is wrapped per-file.
 window._docDetailsEdit = _docDetailsEdit;
 window._docDetailsSave = _docDetailsSave;
+window._docDetailsRescan = _docDetailsRescan;
 window._renderDocDetails = _renderDocDetails;
 window.openPhotoViewer = openPhotoViewer;
 

@@ -255,3 +255,45 @@ async def edit_id_doc_fields(body: FieldsIn, mobile: str = Mobile, doc_id: str =
         return {"success": True, "document": await run_in_threadpool(_do)}
     except svc.IdDocError as e:
         raise _fail(e) from e
+
+
+@router.post("/{mobile}/id-docs/{doc_id}/rescan")
+async def rescan_id_doc(mobile: str = Mobile, doc_id: str = DocId,
+                        p: Principal = Depends(require_permission("customer_doc.capture"))):
+    """Re-run OCR on the stored image and fill any BLANK ID fields (name, type,
+    number, DOB/year). Never overwrites a value a human or an earlier scan set
+    (id_docs.set_ocr_fields) — the viewer's "Fetch details" button for older
+    scans whose fields are missing. OCR reads the image server-side only."""
+    svc = _svc()
+    from services import ocr_service
+    if not ocr_service.id_ocr_enabled():
+        raise HTTPException(503, "ID scanning is not enabled on this server.")
+
+    def _do():
+        data, before = svc.read_image(
+            mobile, doc_id, variant="original", user=p.user.as_legacy_user(),
+            include_removed=p.can("customer_doc.remove"))
+        res = ocr_service.extract_id_fields(data, "image/jpeg")
+        fields = res.get("fields") if res.get("success") else None
+        if not fields:
+            return None, []
+        svc.set_ocr_fields(mobile, doc_id, fields)
+        try:  # demographics (pincode/age) merge is an analytics nicety
+            from services import customer_service
+            customer_service.apply_id_extraction(
+                mobile, fields, source_url=f"iddoc:{doc_id}", sync=True)
+        except Exception as e:  # pragma: no cover - best effort
+            log.info("rescan demographics merge skipped: %s", e)
+        _ref, after = svc.get_record(mobile, doc_id)
+        filled = [f for f in svc.EDITABLE_FIELDS if not before.get(f) and after.get(f)]
+        _audit(p, "customer_doc.capture", mobile, doc_id=doc_id, rescan=True, filled=filled)
+        return svc._public(after), filled
+
+    try:
+        rec, filled = await run_in_threadpool(_do)
+    except svc.IdDocError as e:
+        raise _fail(e) from e
+    if rec is None:
+        return JSONResponse({"success": False,
+                             "message": "Couldn't read any details from this image."})
+    return {"success": True, "document": rec, "filled": filled}

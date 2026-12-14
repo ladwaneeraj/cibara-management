@@ -919,10 +919,29 @@
     }
   }
 
+  function _isHousekeeping() {
+    try {
+      return !!(window.CibaraAuth && window.CibaraAuth.isHousekeeping
+                && window.CibaraAuth.isHousekeeping());
+    } catch (_e) { return false; }
+  }
+
   function restoreView() {
     let saved = "grid";
     try { saved = localStorage.getItem(STORAGE_KEY) || "grid"; } catch (_e) { /* ignore */ }
+    // Housekeeping (Staff) only works the cleaning grid; the calendar exposes
+    // every room's stays and bookings they don't need, and their view toggle is
+    // hidden — so never leave them on a remembered calendar view.
+    if (_isHousekeeping()) saved = "grid";
     setView(saved, { silent: true });
+    // If auth wasn't known yet above (session restoring), re-assert once it is.
+    try {
+      if (window.CibaraAuth && window.CibaraAuth.ready) {
+        window.CibaraAuth.ready().then(function () {
+          if (_isHousekeeping() && state.view === "calendar") setView("grid", { silent: true });
+        });
+      }
+    } catch (_e) { /* ignore */ }
   }
 
   // ── Boot ─────────────────────────────────────────────────────────────────

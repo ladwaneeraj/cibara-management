@@ -5084,7 +5084,7 @@ tr.rp-svc-voided .rp-actions-cell { opacity:.9; }
       if (isEditing && isActive && !voided) {
         rows += `
         <tr class="rp-svc-edit-row" data-svcidx="${idx}">
-          <td colspan="4">
+          <td colspan="6">
             <div class="rp-svc-edit-form">
               <div class="rp-svc-field rp-svc-field--wide">${(() => {
                 // Water lines get a size picker; picking a size sets the item
@@ -5121,6 +5121,20 @@ tr.rp-svc-voided .rp-actions-cell { opacity:.9; }
                 <label class="rp-svc-lbl" for="rp-svc-qty-${idx}">Qty</label>
                 <input type="number" id="rp-svc-qty-${idx}" value="${qty}" min="1" style="width:62px;" />
               </div>
+              <div class="rp-svc-field">
+                <label class="rp-svc-lbl" for="rp-svc-datetime-${idx}">Date &amp; time</label>
+                <input type="text" id="rp-svc-datetime-${idx}" class="rp-svc-dt-input"
+                       value="${escapeAttr((svc.date || '') + (svc.time ? ' ' + String(svc.time).slice(0, 5) : ''))}"
+                       placeholder="Select date &amp; time" style="width:150px;" />
+              </div>
+              <div class="rp-svc-field">
+                <label class="rp-svc-lbl" for="rp-svc-mode-${idx}">Mode</label>
+                <select id="rp-svc-mode-${idx}">
+                  <option value="balance" ${(svc.payment_method || 'balance') === 'balance' ? 'selected' : ''}>On bill</option>
+                  <option value="cash"    ${svc.payment_method === 'cash'    ? 'selected' : ''}>Cash</option>
+                  <option value="online"  ${svc.payment_method === 'online'  ? 'selected' : ''}>Online</option>
+                </select>
+              </div>
               <div class="rp-svc-edit-actions">
                 <button class="rp-svc-save-btn"   onclick="_svcSaveActive(${idx})">Save</button>
                 <button class="rp-svc-cancel-btn" onclick="_svcCancelEdit()">Cancel</button>
@@ -5132,7 +5146,7 @@ tr.rp-svc-voided .rp-actions-cell { opacity:.9; }
         // Legacy path, unchanged: on an issued bill only the amount moves.
         rows += `
         <tr class="rp-svc-edit-row" data-svcidx="${idx}">
-          <td colspan="4">
+          <td colspan="6">
             <div class="rp-svc-edit-form">
               <label class="rp-svc-lbl">${escapeAttr(svc.item || "Service")}</label>
               <label class="rp-svc-lbl">Amount (₹):</label>
@@ -5153,10 +5167,14 @@ tr.rp-svc-voided .rp-actions-cell { opacity:.9; }
               : isBill
                 ? `<button class="rp-svc-edit-btn" onclick="_svcStartEdit(${idx})">Edit</button>`
                 : "");
+        const _svcMode = svc.payment_method === "cash" ? "Cash"
+                       : svc.payment_method === "online" ? "Online" : "On bill";
         rows += `
         <tr data-svcidx="${idx}" class="${voided ? "rp-svc-voided" : ""}">
           <td data-label="Service">${escapeAttr(svc.item || "-")}</td>
           <td data-label="Qty" style="text-align:center;">${qty}</td>
+          <td data-label="Date">${_fmtPmDate(svc.date)}${svc.time ? ' <span style="color:#999;font-size:.7rem;">' + escapeAttr(String(svc.time).slice(0, 5)) + '</span>' : ''}</td>
+          <td data-label="Mode"><span class="${_methodCls(svc.payment_method)}">${_svcMode}</span></td>
           <td data-label="Amount">₹${(svc.price || 0).toLocaleString("en-IN")}</td>
           <td class="rp-actions-cell" style="white-space:nowrap">${btns}</td>
         </tr>`;
@@ -5171,12 +5189,41 @@ tr.rp-svc-voided .rp-actions-cell { opacity:.9; }
         <div class="rp-tscroll">
         <table class="rp-svc-table">
           <thead>
-            <tr><th>Service</th><th>Qty</th><th>Amount</th><th></th></tr>
+            <tr><th>Service</th><th>Qty</th><th>Date</th><th>Mode</th><th>Amount</th><th></th></tr>
           </thead>
           <tbody>${rows}</tbody>
         </table>
         </div>
       </div>`;
+
+    // Upgrade the edit row's Date & time field to a flatpickr calendar + time
+    // picker, same as the payment editor above.
+    _svcInitDateTimePicker();
+  }
+
+  let _svcDateTimeFp = null;
+
+  function _svcDestroyDateTimePicker() {
+    if (_svcDateTimeFp) {
+      try { _svcDateTimeFp.destroy(); } catch (e) { /* already detached */ }
+      _svcDateTimeFp = null;
+    }
+  }
+
+  function _svcInitDateTimePicker() {
+    _svcDestroyDateTimePicker();
+    if (pmState.editSvcIdx == null || !window.flatpickr) return;
+    const input = dom(`rp-svc-datetime-${pmState.editSvcIdx}`);
+    if (!input) return;
+    _svcDateTimeFp = window.flatpickr(input, {
+      enableTime:      true,
+      dateFormat:      "Y-m-d H:i",
+      altInput:        true,
+      altFormat:       "d M Y  ·  h:i K",
+      minuteIncrement: 1,
+      defaultDate:     input.value || undefined,
+      disableMobile:   true,
+    });
   }
 
   // ── Water sizes, read from the buttons that already exist ────────────────
@@ -5390,21 +5437,38 @@ tr.rp-svc-voided .rp-actions-cell { opacity:.9; }
     const qty  = parseInt(dom(`rp-svc-qty-${idx}`).value, 10);
     const btn  = document.querySelector(`.rp-svc-edit-row[data-svcidx="${idx}"] .rp-svc-save-btn`);
 
+    // Date & time (flatpickr keeps "YYYY-MM-DD HH:MM" on the input) + Mode,
+    // same as the payment editor. Mode moves money between the bill and the
+    // drawer; date/time move the row in the register, not the GST night.
+    const dtInput  = dom(`rp-svc-datetime-${idx}`);
+    const dtParts  = (dtInput ? dtInput.value.trim() : "").split(/[ T]/);
+    const newDate  = (dtParts[0] || "").trim();
+    const newTime  = (dtParts[1] || "").slice(0, 5).trim();
+    const modeInp  = dom(`rp-svc-mode-${idx}`);
+    const newMode  = modeInp ? (modeInp.value || "").trim() : (svc.payment_method || "balance");
+
     if (!item) return _notify("Item name cannot be empty.", "error");
     if (!Number.isFinite(unit) || unit < 0) return _notify("Unit price must be 0 or more.", "error");
     if (!Number.isFinite(qty) || qty < 1)  return _notify("Quantity must be at least 1.", "error");
+    if (!newDate) return _notify("Date is required.", "error");
 
+    const curTime = String(svc.time || "").slice(0, 5);
     if (item === (svc.item || "") && unit * qty === (svc.price || 0)
-        && qty === (parseInt(svc.quantity, 10) || 1)) {
+        && qty === (parseInt(svc.quantity, 10) || 1)
+        && newMode === (svc.payment_method || "balance")
+        && newDate === (svc.date || "") && newTime === curTime) {
       pmState.editSvcIdx = null;
       _renderServicesSection(dom("rp-services-section"));
       return;
     }
-    _svcPost("/update_add_on", {
+    const _payload = {
       room: String((pmState.entry || {}).room || ""),
       ..._svcIdent(svc),
       item, unit_price: unit, quantity: qty,
-    }, btn, "Service updated.");
+      payment_method: newMode, date: newDate,
+    };
+    if (newTime) _payload.time = newTime;
+    _svcPost("/update_add_on", _payload, btn, "Service updated.");
   };
 
   window._svcVoid = function (idx) {

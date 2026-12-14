@@ -997,6 +997,24 @@
         font-size: 12px;
         cursor: pointer;
       }
+      .doc-dp-rescan-wrap {
+        margin-top: 10px;
+        padding-top: 9px;
+        border-top: 1px solid #f0f2f5;
+      }
+      .doc-dp-rescan {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        background: #eef4fc;
+        color: #1565c0;
+        border: 1px solid #cfe0f5;
+        border-radius: 7px;
+        padding: 6px 12px;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      .doc-dp-rescan:disabled { opacity: 0.6; cursor: default; }
       @media (max-width: 620px) {
         .doc-modal-card {
           height: auto;
@@ -1777,7 +1795,7 @@
                  live stays and confirmed bookings (#rooms-calendar, rendered
                  by static/room-calendar.js). Filters and search apply to the
                  grid only; the calendar always shows every room. -->
-            <div class="rooms-view-toggle" role="group" aria-label="Rooms view">
+            <div class="rooms-view-toggle" role="group" aria-label="Rooms view" data-hide-roles="housekeeping">
               <button type="button" class="rooms-view-btn active" data-view="grid" aria-pressed="true">
                 <i class="fas fa-th-large"></i><span>Grid</span>
               </button>
@@ -1792,7 +1810,7 @@
                  handlers wire up unchanged regardless of DOM
                  parent. Laundry and Staff live in the floating Quick
                  Actions menu instead — see quick-actions-container below. -->
-            <div class="filter-more" id="rooms-filter-more">
+            <div class="filter-more" id="rooms-filter-more" data-hide-roles="housekeeping">
               <button
                 class="filter-more-btn"
                 id="rooms-filter-more-btn"
@@ -4414,7 +4432,7 @@
           <h2>Checkout - Room <span id="checkout-room-number"></span></h2>
           <div style="display: flex; align-items: center; gap: 0.4rem">
             <button id="checkout-doc-view-btn" type="button" class="doc-cam-btn" title="View ID documents on file" aria-label="View ID documents" style="display: none"><i class="fas fa-id-card"></i></button>
-            <button id="checkout-upload-id-btn" type="button" class="doc-cam-btn" title="Upload ID document (up to 3 images)" aria-label="Upload ID document"><i class="fas fa-upload"></i></button>
+            <button id="checkout-upload-id-btn" type="button" class="doc-cam-btn" title="Add ID document — upload or scan" aria-label="Add ID document — upload or scan"><i class="fas fa-camera"></i></button>
             <input type="file" id="checkout-doc-file-input" accept="image/*" multiple style="display: none" />
             <button class="close-btn" aria-label="Close">&times;</button>
           </div>

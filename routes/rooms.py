@@ -2173,6 +2173,31 @@ def _addon_match_key(entry: dict) -> tuple:
     )
 
 
+def _addon_money_moves(reversals, applications):
+    """
+    Net signed movement per counter for an add-on correction.
+
+    `/add_on` credited either room.balance (method "balance") or the day's
+    cash/online counter. A correction must undo the OLD charge on the method it
+    was booked to and book the NEW charge on the (possibly different) new method
+    — a Mode change moves money between the guest's balance and the drawer, not
+    just a price delta. Each of `reversals` / `applications` is a list of
+    (amount, method); reversals subtract, applications add. Returns
+    {"balance": int, "cash": int, "online": int} of signed increments.
+    """
+    moves = {"balance": 0, "cash": 0, "online": 0}
+
+    def _book(amount, method, sign):
+        key = method if method in ("cash", "online") else "balance"
+        moves[key] += sign * int(amount or 0)
+
+    for amount, method in reversals:
+        _book(amount, method, -1)
+    for amount, method in applications:
+        _book(amount, method, +1)
+    return moves
+
+
 def _locate_addon(add_ons: list, addon_uid: str, legacy: dict):
     """
     Find one add-on in `room.add_ons`.
@@ -2314,7 +2339,7 @@ def _addon_correction_preflight(data_json):
     })
 
 
-def _commit_addon_correction(room, idx, new_entry, delta, method, expect_uid,
+def _commit_addon_correction(room, idx, new_entry, moves, expect_uid,
                              expect_key):
     """
     Rewrite one element of room.add_ons and move the money, atomically.
@@ -2327,10 +2352,12 @@ def _commit_addon_correction(room, idx, new_entry, delta, method, expect_uid,
     concurrent /add_on or transfer shifted the array underneath us, the
     correction aborts instead of overwriting the wrong line.
 
-    `delta` is the signed change in rupees: (new price - old price) for an
-    edit, -old_price for a void. It moves room.balance for balance-method
-    rows and the day's cash/online counter otherwise, mirroring exactly what
-    /add_on incremented.
+    `moves` is {"balance": int, "cash": int, "online": int} of signed rupee
+    increments (see _addon_money_moves): a price edit nets (new - old) on one
+    counter, a Mode change reverses the old counter and credits the new one,
+    and a void reverses the old counter only. balance moves BOTH room.balance
+    and the running balance total; cash/online move only their day counter —
+    exactly what /add_on incremented.
     """
     room_ref = rooms_ref.document(room)
 
@@ -2360,12 +2387,14 @@ def _commit_addon_correction(room, idx, new_entry, delta, method, expect_uid,
         room_update = {"add_ons": rows}
 
         totals_update = {}
-        if delta:
-            if method in ("cash", "online"):
-                totals_update[method] = firestore.Increment(delta)
-            else:
-                room_update["balance"] = int(rd.get("balance") or 0) + delta
-                totals_update["balance"] = firestore.Increment(delta)
+        bal_move = int((moves or {}).get("balance") or 0)
+        if bal_move:
+            room_update["balance"] = int(rd.get("balance") or 0) + bal_move
+            totals_update["balance"] = firestore.Increment(bal_move)
+        for _ctr in ("cash", "online"):
+            _mv = int((moves or {}).get(_ctr) or 0)
+            if _mv:
+                totals_update[_ctr] = firestore.Increment(_mv)
 
         txn.update(room_ref, room_update)
         if totals_update:
@@ -2418,6 +2447,24 @@ def update_add_on():
         method = entry.get("payment_method") or "balance"
         accommodation_charge = bool(entry.get("accommodation_charge"))
 
+        # New editable fields (parity with the payment editor). Mode moves money
+        # between the guest's balance and the drawer; date/time are the record
+        # timestamp (they move the row in the register / cash book, NOT the GST
+        # night — that is applied_on_date). All default to the row's current
+        # values when omitted.
+        new_method = str(data_json.get("payment_method") or method).strip().lower()
+        if new_method not in ("balance", "cash", "online"):
+            return jsonify(success=False, message="Invalid payment mode"), 400
+        new_date = str(data_json.get("date") or entry.get("date") or "").strip()
+        new_time = str(data_json.get("time") or entry.get("time") or "").strip()[:5]
+        try:
+            if new_date:
+                datetime.strptime(new_date, "%Y-%m-%d")
+            if new_time:
+                datetime.strptime(new_time, "%H:%M")
+        except ValueError:
+            return jsonify(success=False, message="Invalid date or time"), 400
+
         # ── ₹999 snap, re-evaluated ─────────────────────────────────────────
         # Runs on edit for the same reason it runs on add: the price that
         # reaches Firestore must be the price that gets billed, whichever
@@ -2455,7 +2502,10 @@ def update_add_on():
 
         delta = new_price - old_price
         if (new_item == entry.get("item") and new_price == old_price
-                and new_qty == int(entry.get("quantity") or 1)):
+                and new_qty == int(entry.get("quantity") or 1)
+                and new_method == method
+                and new_date == (entry.get("date") or "")
+                and new_time == (entry.get("time") or "")):
             return jsonify(success=True, unchanged=True,
                            message="Nothing changed."), 200
 
@@ -2467,6 +2517,9 @@ def update_add_on():
             "price": new_price,
             "unit_price": new_unit,
             "quantity": new_qty,
+            "payment_method": new_method,
+            "date": new_date or entry.get("date"),
+            "time": new_time or entry.get("time"),
             "price_snapped_from": (new_price + snap_given_up) if snap_given_up else None,
             "editedBy": actor,
             "editedAt": now.strftime("%Y-%m-%d %H:%M"),
@@ -2497,7 +2550,8 @@ def update_add_on():
             logger.warning(f"update_add_on: tax inference failed: {_tax_e}")
 
         st, err = _commit_addon_correction(
-            ctx["room"], ctx["idx"], new_entry, delta, method,
+            ctx["room"], ctx["idx"], new_entry,
+            _addon_money_moves([(old_price, method)], [(new_price, new_method)]),
             ctx["addon_uid"], _addon_match_key(entry),
         )
         if st == "err":
@@ -2505,12 +2559,16 @@ def update_add_on():
 
         # Move the billing record. Synchronous: the money has already moved
         # above, so a silent failure here is the one outcome we cannot allow
-        # to pass unreported.
+        # to pass unreported. Mode / date / time travel to the payments doc too
+        # so the bill and the register read the same values.
         ok = payment_service.apply_addon_correction(ctx["pay_id"], {
             "item": new_item,
             "amount": new_price,
             "unit_price": new_unit,
             "quantity": new_qty,
+            "method": new_method,
+            "date": new_date or entry.get("date"),
+            "time": new_time or entry.get("time"),
             "editedBy": actor,
             "editedAt": now.isoformat(),
         })
@@ -2609,7 +2667,8 @@ def void_add_on():
         })
 
         st, err = _commit_addon_correction(
-            ctx["room"], ctx["idx"], new_entry, -old_price, method,
+            ctx["room"], ctx["idx"], new_entry,
+            _addon_money_moves([(old_price, method)], []),
             ctx["addon_uid"], _addon_match_key(entry),
         )
         if st == "err":

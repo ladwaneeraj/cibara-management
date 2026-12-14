@@ -474,3 +474,47 @@ def test_ocr_prefill_fills_blanks_only(client, manager):
     assert doc["id_number"] == "MANUAL99"              # manual value NOT overwritten
     assert doc["guest_name"] == "Scanned Name"         # blank field filled
     assert doc["birth_year"] == 1990
+
+
+# ─── re-scan (viewer "Fetch details") ────────────────────────────────────────
+
+def test_rescan_runs_ocr_fills_blanks_and_reports_filled(client, manager, monkeypatch):
+    from services import ocr_service
+    doc_id = _upload(client, manager).json()["document"]["id"]
+    client.post(f"{BASE}/{doc_id}/fields", headers=manager, json={"id_number": "MANUAL99"})
+    monkeypatch.setattr(ocr_service, "id_ocr_enabled", lambda: True)
+    monkeypatch.setattr(ocr_service, "extract_id_fields", lambda data, mime: {
+        "success": True, "fields": {"name": "Scanned Name", "doc_kind": "aadhaar",
+                                    "id_number": "OCR000", "birth_year": 1990}})
+    r = client.post(f"{BASE}/{doc_id}/rescan", headers=manager)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["success"] is True
+    assert body["document"]["id_number"] == "MANUAL99"       # manual value kept
+    assert body["document"]["guest_name"] == "Scanned Name"  # blank filled
+    assert body["document"]["birth_year"] == 1990
+    assert set(body["filled"]) == {"guest_name", "id_type", "birth_year"}
+
+
+def test_rescan_reports_nothing_read(client, manager, monkeypatch):
+    from services import ocr_service
+    doc_id = _upload(client, manager).json()["document"]["id"]
+    monkeypatch.setattr(ocr_service, "id_ocr_enabled", lambda: True)
+    monkeypatch.setattr(ocr_service, "extract_id_fields",
+                        lambda data, mime: {"success": False, "fields": None})
+    body = client.post(f"{BASE}/{doc_id}/rescan", headers=manager).json()
+    assert body["success"] is False and "read" in body["message"].lower()
+
+
+def test_rescan_503_when_ocr_disabled(client, manager, monkeypatch):
+    from services import ocr_service
+    doc_id = _upload(client, manager).json()["document"]["id"]
+    monkeypatch.setattr(ocr_service, "id_ocr_enabled", lambda: False)
+    assert client.post(f"{BASE}/{doc_id}/rescan", headers=manager).status_code == 503
+
+
+def test_rescan_blocks_housekeeping(client, manager, staff, monkeypatch):
+    from services import ocr_service
+    doc_id = _upload(client, manager).json()["document"]["id"]
+    monkeypatch.setattr(ocr_service, "id_ocr_enabled", lambda: True)
+    assert client.post(f"{BASE}/{doc_id}/rescan", headers=staff).status_code == 403

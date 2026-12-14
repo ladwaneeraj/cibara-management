@@ -108,6 +108,15 @@ _CACHE_LOCK = Lock()
 _CACHE_TTL = 120   # seconds
 _CACHE_MAX = 8     # windows kept
 
+# One instance, one worker, effectively one admin: never let two heavy analytics
+# scans run at once. Concurrent year scans (a double-click, or an SPA retry on a
+# slow first scan) spike this single instance's memory/CPU, the /api/v2/health
+# ping is missed, and the uptime check reports PROD "down" (a false alarm).
+# Serialising them means the second caller just gets the first's cached result.
+# shortcut: a hung Firestore scan can block analytics for up to 60s before 503;
+#           revisit if the app ever runs >1 worker/instance (then use a shared lock).
+_COMPUTE_LOCK = Lock()
+
 # 5 workers == the 5 independent Firestore reads.
 _POOL = ThreadPoolExecutor(max_workers=5, thread_name_prefix="analytics")
 
@@ -230,7 +239,14 @@ def analytics_overview():
         if cached is not None:
             return jsonify(cached)
 
+    if not _COMPUTE_LOCK.acquire(timeout=60):
+        return jsonify(success=False, message="Analytics is busy, please retry"), 503
     try:
+        # A concurrent request may have filled this exact window while we waited.
+        if not fresh:
+            cached = _cache_get(cache_key)
+            if cached is not None:
+                return jsonify(cached)
         t0 = _time.time()
         f_bills = _POOL.submit(_fetch_bills, from_date, to_date)
         f_payments = _POOL.submit(_fetch_payments, from_date, to_date)
@@ -261,6 +277,8 @@ def analytics_overview():
     except Exception as e:
         logger.error(f"analytics_overview failed: {e}", exc_info=True)
         return jsonify(success=False, message="Failed to compute analytics"), 500
+    finally:
+        _COMPUTE_LOCK.release()
 
 
 # ── GET /analytics/web — first-party website analytics ──────────────────
@@ -298,7 +316,13 @@ def analytics_web():
         if cached is not None:
             return jsonify(cached)
 
+    if not _COMPUTE_LOCK.acquire(timeout=60):
+        return jsonify(success=False, message="Analytics is busy, please retry"), 503
     try:
+        if not fresh:
+            cached = _cache_get(cache_key)
+            if cached is not None:
+                return jsonify(cached)
         hi = _iso(to_date + timedelta(days=1))
         events = _range(web_events_ref, "day", _iso(from_date), hi, _WEB_EVENT_FIELDS)
         booking_rows = _range(bookings_ref, "booking_date", _iso(from_date), hi, _WEB_BOOKING_FIELDS)
@@ -315,6 +339,8 @@ def analytics_web():
     except Exception as e:
         logger.error(f"analytics_web failed: {e}", exc_info=True)
         return jsonify(success=False, message="Failed to compute website analytics"), 500
+    finally:
+        _COMPUTE_LOCK.release()
 
 
 # ── POST /analytics/snapshot — nightly on-the-books snapshot ────────────

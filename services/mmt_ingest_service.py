@@ -314,6 +314,31 @@ def parse_settlement_email_html(html: str, *, subject: str = "", received_dt=Non
     return out
 
 
+# Per-room data row in the "Room wise Payment Breakup" table: a date
+# ("December 19, 2026") followed by 7 money columns —
+# Room Charges(R), Extra(E), Fees(F), Taxes(T), Gross(G=R+E+F+T), Commission(C),
+# Net(G-C). The GRAND TOTAL row has no leading date, so it never matches.
+_BREAKUP_ROW_RE = re.compile(
+    r"[A-Za-z]{3,9}\s+\d{1,2},\s*\d{4}" + r"\s+([\d,]+(?:\.\d+)?)" * 7)
+
+
+def _parse_room_breakup(text: str) -> list[dict]:
+    """Per-room rows from the voucher's "Room wise Payment Breakup" table.
+
+    Returns one dict per room {room_charges, extra, fees, taxes, gross,
+    commission, net}, or [] when the table is absent/unparsable (the caller
+    then falls back to an even split). Best-effort — never raises."""
+    rows = []
+    for m in _BREAKUP_ROW_RE.finditer(text or ""):
+        vals = [_num(g) for g in m.groups()]
+        if any(v is None for v in vals):
+            continue
+        r, e, f, t, g, c, net = vals
+        rows.append({"room_charges": r, "extra": e, "fees": f, "taxes": t,
+                     "gross": g, "commission": c, "net": net})
+    return rows
+
+
 def parse_voucher_html(html: str, *, subject: str = "", received_dt=None) -> dict | None:
     """
     Parse an MMT hotelier-voucher email body into a structured dict.
@@ -491,6 +516,10 @@ def parse_voucher_html(html: str, *, subject: str = "", received_dt=None) -> dic
     parsed["tcs_amount"] = _num(_search(r"\bTCS\b[^₹]*₹?\s*([\d,]+\.?\d*)", text))
     parsed["tds_amount"] = _num(_search(r"\bTDS\b[^₹]*₹?\s*([\d,]+\.?\d*)", text))
 
+    # Per-room breakup (used to split a multi-room voucher by its real per-room
+    # figures instead of evenly — see reconciled_room_gross / apply_room_weight).
+    parsed["room_breakup"] = _parse_room_breakup(text)
+
     # ── Confidence / review flags ─────────────────────────────────────────
     reasons = []
     if not parsed.get("mmt_booking_id"):
@@ -619,11 +648,12 @@ def _compose_notes(parsed: dict) -> str:
 # booking per room so availability and the register are correct, and split the
 # voucher's money across them so the settlement TOTAL still reconciles.
 #
-# shortcut: the split is EVEN across rooms, not the voucher's per-room breakup
-# table. The hotel invoices each room from its OWN tariff at checkout, so only
-# the settlement total has to match the OTA; per-room OTA figures are not used
-# for the guest invoice. Upgrade to the per-room breakup if OTA per-room revenue
-# reporting is ever needed.
+# When the voucher's "Room wise Payment Breakup" table parses AND its per-room
+# gross reconciles to the voucher total (reconciled_room_gross), each room is
+# given its REAL share (apply_room_weight, gross-weighted). Otherwise we fall
+# back to an EVEN split (apply_room_share) and flag the booking for review. Either
+# way the per-room money sums back to the voucher total, so the single settlement
+# still reconciles; the guest invoice always uses the hotel's own tariff.
 
 _SHARE_INT_FIELDS = ("total_amount", "balance", "ota_total_amount")
 _SHARE_FLOAT_FIELDS = ("ota_commission", "ota_commission_gst", "net_receivable",
@@ -653,6 +683,56 @@ def apply_room_share(booking: dict, n: int, i: int) -> None:
         booking[k] = _split_amount(booking.get(k, 0), n, i, as_int=True)
     for k in _SHARE_FLOAT_FIELDS:
         booking[k] = _split_amount(booking.get(k, 0), n, i, as_int=False)
+
+
+def _weighted_amount(value, weights: list[float], i: int, *, as_int: bool):
+    """i-th share of `value` split by `weights` (any rounding remainder goes to
+    share 0 so the shares sum back to `value` exactly)."""
+    tot = sum(weights)
+    if tot <= 0 or len(weights) <= 1:
+        return value
+    if as_int:
+        v = int(round(float(value or 0)))
+        shares = [int(round(v * w / tot)) for w in weights]
+    else:
+        v = round(float(value or 0), 2)
+        shares = [round(v * w / tot, 2) for w in weights]
+    shares[0] = round(shares[0] + (v - sum(shares)), 2)
+    if as_int:
+        shares[0] = int(round(shares[0]))
+    return shares[i]
+
+
+def apply_room_weight(booking: dict, weights: list[float], i: int) -> None:
+    """Mutate `booking`'s money fields to this room's share of the voucher,
+    weighted by `weights` (the per-room gross). The weighted shares sum back to
+    the voucher total, so the single settlement still reconciles. Used instead of
+    the even apply_room_share when the per-room breakup reconciles."""
+    if len(weights) <= 1:
+        return
+    for k in _SHARE_INT_FIELDS:
+        booking[k] = _weighted_amount(booking.get(k, 0), weights, i, as_int=True)
+    for k in _SHARE_FLOAT_FIELDS:
+        booking[k] = _weighted_amount(booking.get(k, 0), weights, i, as_int=False)
+
+
+def reconciled_room_gross(parsed: dict, n: int) -> list[float] | None:
+    """Per-room gross from the voucher breakup, but ONLY when it is safe to use:
+    exactly `n` rows, every gross > 0, and the per-room gross sums (±₹1) to the
+    voucher's Property Gross Charges. Returns None otherwise so the caller falls
+    back to an even split — a mis-parsed table can never write wrong amounts."""
+    if n <= 1:
+        return None
+    rows = parsed.get("room_breakup") or []
+    if len(rows) != n:
+        return None
+    gross = [float(r.get("gross") or 0) for r in rows]
+    if any(g <= 0 for g in gross):
+        return None
+    total = parsed.get("property_gross_charges")
+    if total is None or abs(sum(gross) - float(total)) > 1.0:
+        return None
+    return gross
 
 
 def _split_payable(payable, bookings: list[dict]) -> list[float]:
@@ -1290,10 +1370,21 @@ def ingest(*, dry_run: bool = False, force_days: int | None = None) -> dict:
             # used twice), and split the money so the settlement total still
             # reconciles.
             n_rooms = int(parsed.get("room_qty") or 1)
+            # Prefer the voucher's real per-room breakup; fall back to an even
+            # split (and flag review) when it doesn't parse/reconcile.
+            _gross = reconciled_room_gross(parsed, n_rooms)
             picked: list[str] = []
             for _i in range(n_rooms):
                 booking = build_booking_from_voucher(parsed, now=datetime.now(IST))
-                apply_room_share(booking, n_rooms, _i)
+                if _gross:
+                    apply_room_weight(booking, _gross, _i)
+                    booking["ota_room_gross"] = _gross[_i]
+                else:
+                    apply_room_share(booking, n_rooms, _i)
+                    if n_rooms > 1:
+                        booking["needs_review"] = True
+                        booking.setdefault("review_reasons", []).append(
+                            "per-room breakup unavailable — money split evenly")
                 if n_rooms > 1:
                     booking["room_index"] = _i
                     booking["room_count"] = n_rooms

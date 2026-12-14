@@ -49,6 +49,9 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Repair a multi-room OTA booking ingested as one.")
     ap.add_argument("--booking-id", required=True, help="OTA booking id, e.g. GH70212284291468")
     ap.add_argument("--rooms", type=int, required=True, help="Real number of rooms on the voucher")
+    ap.add_argument("--gross", default="",
+                    help="Comma-separated per-room GROSS for an unequal voucher, e.g. "
+                         "1365,1680 (must sum to the booking total). Default: even split.")
     ap.add_argument("--apply", action="store_true", help="Write the repair (default: dry run)")
     args = ap.parse_args()
 
@@ -88,19 +91,42 @@ def main() -> int:
     template_id, template = docs[0]
     picked = [str(template.get("room"))] if template.get("room") else []
 
+    # Optional per-room gross weights (unequal voucher). Must sum to the booking
+    # total, else we'd silently reshape the money.
+    weights = None
+    if args.gross:
+        try:
+            weights = [float(x) for x in args.gross.split(",")]
+        except ValueError:
+            print("--gross must be comma-separated numbers (e.g. 1365,1680)."); return 1
+        if len(weights) != n:
+            print(f"--gross needs {n} values for --rooms {n}."); return 1
+        tot = float(template.get("total_amount") or 0)
+        if abs(sum(weights) - tot) > 1.0:
+            print(f"REFUSED: --gross sums to {sum(weights)} but booking total is {tot}."); return 1
+
+    def _share(booking, i):
+        if weights:
+            mmt.apply_room_weight(booking, weights, i)
+            booking["ota_room_gross"] = weights[i]
+        else:
+            mmt.apply_room_share(booking, n, i)
+
     # Share 0 → update the existing booking in place.
     share0 = dict(template)
-    mmt.apply_room_share(share0, n, 0)
+    _share(share0, 0)
     upd0 = {k: share0[k] for k in (mmt._SHARE_INT_FIELDS + mmt._SHARE_FLOAT_FIELDS)}
     upd0.update({"room_index": 0, "room_count": n})
+    if weights:
+        upd0["ota_room_gross"] = weights[0]
     print(f"\nPlan:\n  UPDATE {template_id[:12]} (room {template.get('room') or '-'}) "
-          f"total {template.get('total_amount')} → {upd0['total_amount']}, "
-          f"net → {upd0['net_receivable']}")
+          f"total {template.get('total_amount')} -> {upd0['total_amount']}, "
+          f"net -> {upd0['net_receivable']}")
 
     plan_new = []
     for i in range(1, n):
         b = dict(template)
-        mmt.apply_room_share(b, n, i)
+        _share(b, i)
         room, is_ac, reason = assign(
             bookings_ref, rooms_ref,
             b.get("check_in_date"), b.get("check_out_date"),

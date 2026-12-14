@@ -26,12 +26,37 @@ from services import mmt_ingest_service as mmt  # noqa: E402
 _IST = timezone(timedelta(hours=5, minutes=30))
 
 
-def _voucher_html(*, rooms_header="2 Room(s)", room_rows=("1 Adult", "2 Adults")) -> str:
-    """A goibibo 'Hotelier Voucher'-shaped body with N Premium room blocks."""
+# Real two-room voucher breakup (from an actual Go-MMT voucher): UNEQUAL rooms.
+# Each row: Room Charges, Extra, Fees, Taxes, Gross, Commission, Net.
+_BREAKUP_2ROOM = [
+    (1300.0, 0.0, 0.0, 65.0, 1365.0, 306.8, 1058.2),
+    (1600.0, 0.0, 0.0, 80.0, 1680.0, 377.6, 1302.4),
+]
+
+
+def _breakup_table(rows) -> str:
+    """Render a 'Room wise Payment Breakup' table like the real voucher's."""
+    body = ""
+    for i, (r, e, f, t, g, c, net) in enumerate(rows, 1):
+        body += (f"<tr><td>Premium Rooms (Room {i})</td></tr>"
+                 f"<tr><td>December 19, 2026</td><td>{r:,.1f}</td><td>{e:,.1f}</td>"
+                 f"<td>{f:,.1f}</td><td>{t:,.1f}</td><td>{g:,.1f}</td>"
+                 f"<td>{c:,.1f}</td><td>{net:,.1f}</td></tr>")
+    tot = [sum(col) for col in zip(*rows)]
+    body += ("<tr><td>GRAND TOTAL</td>"
+             + "".join(f"<td>{v:,.1f}</td>" for v in tot) + "</tr>")
+    return f"<tr><td>Room wise Payment Breakup (in &#8377;)</td></tr>{body}"
+
+
+def _voucher_html(*, rooms_header="2 Room(s)", room_rows=("1 Adult", "2 Adults"),
+                  breakup=None) -> str:
+    """A goibibo 'Hotelier Voucher'-shaped body with N Premium room blocks.
+    Pass `breakup` (list of 7-tuples) to include the per-room payment table."""
     room_blocks = "".join(
         f"<tr><td>1 x Premium Rooms</td><td>{occ} &middot; Room Only</td></tr>"
         for occ in room_rows
     )
+    breakup_html = _breakup_table(breakup) if breakup else ""
     return f"""
     <html><body>
       <div>Hotelier Voucher</div>
@@ -52,6 +77,7 @@ def _voucher_html(*, rooms_header="2 Room(s)", room_rows=("1 Adult", "2 Adults")
         <tr><td>Payable to Property</td><td>&#8377;2,343.2</td></tr>
         <tr><td>Go-MMT Commission (including GST)</td><td>&#8377;684.4</td></tr>
         <tr><td>GST on Commission</td><td>&#8377;104.4</td></tr>
+        {breakup_html}
       </table>
     </body></html>
     """
@@ -176,6 +202,61 @@ class TestMoneySplit(unittest.TestCase):
         self.assertGreater(shares[1], shares[0])  # bigger room gets more
         # single booking → whole amount
         self.assertEqual(mmt._split_payable(999.0, [{"net_receivable": 5}]), [999.0])
+
+
+class TestPerRoomBreakup(unittest.TestCase):
+    def test_parse_breakup_rows(self):
+        p = mmt.parse_voucher_html(_voucher_html(breakup=_BREAKUP_2ROOM))
+        rows = p["room_breakup"]
+        self.assertEqual(len(rows), 2)  # GRAND TOTAL row excluded (no date)
+        self.assertEqual(rows[0]["gross"], 1365.0)
+        self.assertEqual(rows[0]["net"], 1058.2)
+        self.assertEqual(rows[1]["gross"], 1680.0)
+
+    def test_reconciled_gross_guard(self):
+        p = mmt.parse_voucher_html(_voucher_html(breakup=_BREAKUP_2ROOM))
+        self.assertEqual(mmt.reconciled_room_gross(p, 2), [1365.0, 1680.0])
+        # no breakup → None (caller falls back to even split)
+        self.assertIsNone(mmt.reconciled_room_gross(mmt.parse_voucher_html(_voucher_html()), 2))
+        # wrong room count → None
+        self.assertIsNone(mmt.reconciled_room_gross(p, 3))
+
+    def test_apply_room_weight_matches_breakup_and_conserves(self):
+        p = mmt.parse_voucher_html(_voucher_html(breakup=_BREAKUP_2ROOM))
+        full = mmt.build_booking_from_voucher(p)
+        gross = mmt.reconciled_room_gross(p, 2)
+        shares = []
+        for i in range(2):
+            b = mmt.build_booking_from_voucher(p)
+            mmt.apply_room_weight(b, gross, i)
+            shares.append(b)
+        # per-room total == the voucher's real per-room gross (NOT an even split)
+        self.assertEqual(shares[0]["total_amount"], 1365)
+        self.assertEqual(shares[1]["total_amount"], 1680)
+        # everything still sums back to the voucher total
+        for k in ("total_amount", "ota_total_amount", "net_receivable",
+                  "ota_commission", "ota_commission_gst"):
+            self.assertAlmostEqual(sum(s[k] for s in shares), full[k], places=2,
+                                   msg=f"{k} did not sum back to the voucher total")
+
+    def test_ingest_uses_per_room_breakup(self):
+        parsed = mmt.parse_voucher_html(_voucher_html(breakup=_BREAKUP_2ROOM))
+        bookings, rooms, settings = _Collection(), _Collection(), _Collection()
+        orig = (mmt._get_refs, mmt.is_configured, mmt.fetch_vouchers)
+        mmt._get_refs = lambda: (None, bookings, settings, rooms, _IST,
+                                 logging.getLogger("test"))
+        mmt.is_configured = lambda cfg=None: True
+        mmt.fetch_vouchers = lambda cfg, since_dt=None: [
+            {"kind": "voucher", "parsed": parsed, "internaldate": None,
+             "message_id": "m1", "subject": "Hotelier Voucher"}]
+        try:
+            mmt.ingest(dry_run=False)
+        finally:
+            mmt._get_refs, mmt.is_configured, mmt.fetch_vouchers = orig
+        totals = sorted(d["total_amount"] for d in bookings.store.values())
+        self.assertEqual(totals, [1365, 1680])  # unequal, per the voucher
+        self.assertAlmostEqual(
+            sum(d["net_receivable"] for d in bookings.store.values()), 2343.2, places=2)
 
 
 class TestAssignRoomExclude(unittest.TestCase):

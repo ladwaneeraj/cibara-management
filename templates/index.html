@@ -64,6 +64,7 @@
          already busted the same way — an unbusted CSS caused the two to
          go out of sync after a deploy). -->
     <link rel="stylesheet" href="{{ asset_url('staff.css') }}" />
+    <link rel="stylesheet" href="{{ asset_url('expenses-pro.css') }}" />
     <link rel="stylesheet" href="{{ asset_url('daily-insights.css') }}" />
     <link
       rel="stylesheet"
@@ -2549,6 +2550,11 @@
         <!-- Staff Tab Content (populated by staff.js — see ensureModal()) -->
         <div class="tab-content hidden" id="staff-tab"></div>
 
+        <!-- Expenses workspace (built by static/expenses-pro.js on first open).
+             Reuses /add_expense + /expenses/browse and adds recurring +
+             vendor consolidated-billing (routes/recurring.py). -->
+        <div class="tab-content hidden" id="expenses-tab"></div>
+
         <!-- Register Tab Content -->
         <div class="tab-content hidden" id="register-tab">
           <div class="register-container">
@@ -3250,6 +3256,10 @@
         <div class="nav-item" data-tab="transactions" id="nav-item-transactions" data-hide-roles="housekeeping"{% if ui_config and ui_config.incognito_mode %} style="display:none"{% endif %}>
           <div class="nav-icon"><i class="fas fa-receipt"></i></div>
           <div class="nav-label">Transactions</div>
+        </div>
+        <div class="nav-item" data-tab="expenses" id="nav-item-expenses" data-perm="expense.view" data-hide-roles="housekeeping">
+          <div class="nav-icon"><i class="fas fa-wallet"></i></div>
+          <div class="nav-label">Expenses</div>
         </div>
         <div class="nav-item" data-tab="register" id="nav-item-register" data-hide-roles="housekeeping"{% if ui_config and (ui_config.hide_register_tab or ui_config.incognito_mode) %} style="display:none"{% endif %}>
           <div class="nav-icon"><i class="fas fa-book"></i></div>
@@ -6973,6 +6983,9 @@
     <script defer src="{{ asset_url('doc-scan.js') }}"></script>
     <script defer src="{{ asset_url('expense.js') }}"></script>
     <script defer src="/static/expense-presets-admin.js"></script>
+    <!-- SaaS Expenses workspace (#expenses-tab). Loads after expense.js so it
+         can delegate advanced GST/split/OCR entry to window.showExpenseModal. -->
+    <script defer src="{{ asset_url('expenses-pro.js') }}"></script>
     <script defer src="{{ asset_url('booking.js') }}"></script>
     <!-- Rooms tab Calendar view (timeline of stays + bookings). Loads after
          script.js and booking.js because it reuses their modals and data. -->

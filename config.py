@@ -15,7 +15,7 @@ import threading
 import pytz
 import base64
 
-from services import payment_service, customer_service, pdf_service, expense_service, bills_service, expense_presets_service, ocr_service
+from services import payment_service, customer_service, pdf_service, expense_service, bills_service, expense_presets_service, ocr_service, recurring_service, vendor_ledger_service
 from services import rate_segments
 
 # Configure logging
@@ -312,6 +312,11 @@ try:
     pdf_service.init(db)
     expense_service.init(db)
     expense_presets_service.init(db)
+    # Recurring expenses + vendor pay-then-bill consolidation (new Expenses
+    # workspace). Both are thin schedulers/grouping layers over the same
+    # expenses collection expense_service manages.
+    recurring_service.init(db)
+    vendor_ledger_service.init(db)
     # OCR — Gemini client. init() reads GEMINI_API_KEY from env; if it's
     # absent the service stays disabled and the /ocr endpoints return
     # {"success": False, "reason": "ocr_disabled"} instead of crashing.

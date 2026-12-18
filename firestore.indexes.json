@@ -83,6 +83,21 @@
           "order": "ASCENDING"
         }
       ]
+    },
+    {
+      "//": "routes/recurring.py :: vendor_ledgers_list — period == X AND status == Y. Two equality filters on different fields need a composite index; without it the combined query throws. Single-field period/status queries do not need this.",
+      "collectionGroup": "vendor_ledgers",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "period",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        }
+      ]
     }
   ],
   "fieldOverrides": []

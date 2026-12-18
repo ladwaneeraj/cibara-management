@@ -100,6 +100,19 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    // ─── Recurring expense templates + vendor consolidated-bill ledgers ──
+    // Written only by the backend (recurring_service / vendor_ledger_service,
+    // Admin SDK) behind admin-gated routes; browsers only read for the
+    // Expenses workspace.
+    match /recurring_expenses/{id} {
+      allow read:  if isStaff();
+      allow write: if isAdmin();
+    }
+    match /vendor_ledgers/{id} {
+      allow read:  if isStaff();
+      allow write: if isAdmin();
+    }
+
     // ─── Laundry (daily logs + bills) ──────────────────────────────────
     match /laundry_daily/{id} { allow read: if isStaff(); allow write: if isStaff(); }
     match /laundry_bills/{id} { allow read: if isStaff(); allow write: if isStaff(); }

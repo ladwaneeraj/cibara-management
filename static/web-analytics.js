@@ -20,22 +20,23 @@
     return Math.round(n || 0).toLocaleString("en-IN");
   }
 
+  function cell(accent, icon, label, value, sub) {
+    return (
+      '<div style="background:#fff;border:1px solid #eef0f3;border-radius:14px;padding:14px 16px;border-left:4px solid ' +
+      accent +
+      '"><div style="display:flex;align-items:center;gap:8px;color:#64748b;font-size:.8rem"><i class="' +
+      icon +
+      '"></i>' +
+      label +
+      '</div><div style="font-size:1.6rem;font-weight:800;margin-top:4px">' +
+      value +
+      "</div>" +
+      (sub ? '<div style="font-size:.75rem;color:#8a8a8a;margin-top:2px">' + sub + "</div>" : "") +
+      "</div>"
+    );
+  }
+
   function kpis(t) {
-    function cell(accent, icon, label, value, sub) {
-      return (
-        '<div style="background:#fff;border:1px solid #eef0f3;border-radius:14px;padding:14px 16px;border-left:4px solid ' +
-        accent +
-        '"><div style="display:flex;align-items:center;gap:8px;color:#64748b;font-size:.8rem"><i class="' +
-        icon +
-        '"></i>' +
-        label +
-        '</div><div style="font-size:1.6rem;font-weight:800;margin-top:4px">' +
-        value +
-        "</div>" +
-        (sub ? '<div style="font-size:.75rem;color:#8a8a8a;margin-top:2px">' + sub + "</div>" : "") +
-        "</div>"
-      );
-    }
     return (
       '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px">' +
       cell("#2563eb", "fas fa-users", "Visitors", num(t.visitors), "Unique browsers") +
@@ -88,6 +89,47 @@
     return card(title, body);
   }
 
+  // Google Ads slice: how paid traffic converted, plus a (client-only) spend box
+  // that turns the owner's ad spend into cost-per-lead / cost-per-booking / ROAS.
+  // Spend is not stored — there is no Ads-API link yet, so it is entered per view.
+  function adsPanel(a) {
+    a = a || {};
+    var grid =
+      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px">' +
+      cell("#1a73e8", "fab fa-google", "Paid visitors", num(a.paid_visitors), "From Google Ads clicks") +
+      cell("#16a34a", "fas fa-hand-pointer", "Ad leads", num(a.ad_leads), "WhatsApp/call/enquiry from ads") +
+      cell("#ea580c", "fas fa-calendar-check", "Ad bookings", num(a.ad_bookings), "Paid online from ad clicks") +
+      cell("#15803d", "fas fa-rupee-sign", "Ad revenue", "₹" + num(a.ad_revenue), "Online ₹ from ad clicks") +
+      "</div>";
+    var roi =
+      '<div style="margin-top:12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
+      '<label for="web-ad-spend" style="font-size:.85rem;color:#475569">Ad spend this period (₹):</label>' +
+      '<input id="web-ad-spend" type="number" min="0" inputmode="numeric" placeholder="e.g. 4500" ' +
+      'style="width:120px;padding:6px 8px;border:1px solid #d7dbe0;border-radius:8px;font-size:.9rem">' +
+      '<span id="web-ad-roi" style="font-size:.85rem;color:#475569"></span></div>';
+    return card("Google Ads performance", grid + roi);
+  }
+
+  function wireAdsRoi(a) {
+    a = a || {};
+    var input = document.getElementById("web-ad-spend");
+    var out = document.getElementById("web-ad-roi");
+    if (!input || !out) return;
+    function calc() {
+      var spend = parseFloat(input.value);
+      if (!(spend > 0)) {
+        out.textContent = "";
+        return;
+      }
+      var parts = [];
+      if (a.ad_leads > 0) parts.push("Cost / lead: ₹" + num(spend / a.ad_leads));
+      if (a.ad_bookings > 0) parts.push("Cost / booking: ₹" + num(spend / a.ad_bookings));
+      if (a.ad_revenue > 0) parts.push("ROAS: " + (a.ad_revenue / spend).toFixed(1) + "×");
+      out.textContent = parts.length ? parts.join("  ·  ") : "No ad leads or bookings in this range yet.";
+    }
+    input.addEventListener("input", calc);
+  }
+
   function drawTraffic(daily) {
     var canvas = document.getElementById("web-traffic-chart");
     if (!canvas || typeof Chart === "undefined") return;
@@ -132,8 +174,10 @@
     var daily = d.daily || [];
     view.innerHTML =
       kpis(d.totals || {}) +
+      adsPanel(d.ads) +
       card("Traffic by day", '<div style="height:280px"><canvas id="web-traffic-chart"></canvas></div>') +
       '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-top:12px">' +
+      ranked("Traffic source", d.by_source) +
       ranked("Top pages", d.top_pages) +
       ranked("Rooms viewed / clicked", d.by_room) +
       ranked("Clicks by type", d.by_event) +
@@ -143,6 +187,7 @@
       ranked("Referrers", d.by_referrer) +
       "</div>";
     drawTraffic(daily);
+    wireAdsRoi(d.ads);
   }
 
   async function loadWebAnalytics() {

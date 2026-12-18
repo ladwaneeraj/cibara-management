@@ -172,6 +172,7 @@ def web_event():
         "country": _s("country"),
         "city": _s("city"),
         "ref": _s("ref"),
+        "source": _s("source"),
         "day": now.strftime("%Y-%m-%d"),
         "ts": now.isoformat(),
     }
@@ -272,6 +273,10 @@ def web_hold():
         guest_name = _clean_str(data.get("guest_name"), _MAX_NAME_LEN, required=True)
         guest_mobile = _clean_str(data.get("guest_mobile"), _MAX_MOBILE_LEN, required=True)
         guest_email = _clean_str(data.get("guest_email"), _MAX_EMAIL_LEN, required=False)
+        # Acquisition source (e.g. "google_ads"), stamped by the website so the
+        # owner's analytics can attribute this booking's revenue to ads. Optional
+        # and bounded; never trusted for anything but reporting.
+        source = _clean_str(data.get("source"), 40, required=False)
     except _Invalid as e:
         return _bad(str(e))
 
@@ -335,6 +340,8 @@ def web_hold():
         }
         if guest_email:
             booking["guest_email"] = guest_email
+        if source:
+            booking["source"] = source
         txn.set(config.bookings_ref.document(booking_id), booking)  # (4) pending booking
         txn.set(lock_ref, {"v": firestore.Increment(1), "updated_at": now_iso},
                 merge=True)  # (5) bump the sentinel

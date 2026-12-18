@@ -61,11 +61,11 @@ web_events_ref = db.collection("web_events")
 
 # Website (first-party) analytics: fields the aggregator reads, and a tighter
 # window than the register — event rows are one-per-hit, so a year is a lot.
-_WEB_EVENT_FIELDS = ["type", "page", "room", "sid", "device", "country", "city", "ref", "day"]
+_WEB_EVENT_FIELDS = ["type", "page", "room", "sid", "device", "country", "city", "ref", "source", "day"]
 # Paid web bookings in the window, to show how the traffic converted. Filtered
 # by source/status in Python (equality + a date range would need a composite
 # index; CLAUDE.md §4 adds none).
-_WEB_BOOKING_FIELDS = ["booking_source", "status", "total_amount", "booking_date"]
+_WEB_BOOKING_FIELDS = ["booking_source", "status", "total_amount", "booking_date", "source"]
 _WEB_MAX_WINDOW_DAYS = 92
 
 # Longest allowed window (guards Firestore reads and response size).

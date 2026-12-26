@@ -2903,6 +2903,8 @@ function _rptWireControls() {
     if (xlsx) xlsx.addEventListener("click", function () { expMenu.hidden = true; exportToExcel(); });
     const csv = document.getElementById("rpt-export-csv");
     if (csv) csv.addEventListener("click", function () { expMenu.hidden = true; _rptExportCsv(); });
+    const gst = document.getElementById("rpt-export-gst");
+    if (gst) gst.addEventListener("click", function () { expMenu.hidden = true; _rptExportGst(); });
   }
 
   // Expense Edit / Delete — event delegation, admin-gated
@@ -3004,6 +3006,33 @@ window.refreshReportsView = function () {
 };
 
 // ── CSV export of the CURRENT filtered view ─────────────────────────────────
+// GST purchase register / ITC — downloads the server-built CSV for the report's
+// date range. Server-side so the figures match /expenses_gst (the CA's ITC
+// sheet); fetched via apiFetch so the expense.view JWT rides along.
+async function _rptExportGst() {
+  const from = document.getElementById("report-start-date")?.value;
+  const to = document.getElementById("report-end-date")?.value;
+  if (!from || !to) {
+    if (typeof showNotification === "function") showNotification("Pick a date range first", "error");
+    return;
+  }
+  try {
+    const res = await apiFetch(`/expenses/gst_export?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, { method: "GET" });
+    if (!res.ok) { if (typeof showNotification === "function") showNotification("Could not export GST register", "error"); return; }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `gst_purchase_register_${from}_to_${to}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  } catch (e) {
+    if (typeof showNotification === "function") showNotification("Export failed: " + e.message, "error");
+  }
+}
+
 function _rptExportCsv() {
   const data = window.rawReportData;
   if (!data) {

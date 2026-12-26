@@ -7512,3 +7512,67 @@ button.room-unblock-btn { cursor: pointer; }
 }
 .blocks-row-meta { font-size: 0.78rem; color: var(--gray); }
 .blocks-row-del { padding: 0.3rem 0.7rem; font-size: 0.8rem; }
+
+/* ══════════════════════════════════════════════════════════════════════
+   Checkout modal — SaaS polish pass (refine, don't restructure).
+   Scoped to #checkout-modal; appended last so it wins specificity ties.
+   Presentation only — no element id/class the JS drives is renamed.
+   ══════════════════════════════════════════════════════════════════════ */
+
+/* 1 ── Section headings: sentence case + real ink instead of shouty grey caps. */
+#checkout-modal .add-on-section h3,
+#checkout-modal .payment-logs-container h3,
+#checkout-modal #payment-or-refund-section h3 {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #1f2a44;
+}
+#checkout-modal .pay-strip-title {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 0.78rem;
+}
+
+/* 2 ── More breathing room between the stacked sections. */
+#checkout-modal .add-on-section,
+#checkout-modal .payment-logs-container {
+  padding-top: 0.9rem;
+  padding-bottom: 0.9rem;
+  border-top: 1px solid #edf0f6;
+}
+#checkout-modal .add-on-section h3,
+#checkout-modal .payment-logs-container h3 { margin-bottom: 0.6rem !important; }
+
+/* 3 ── Guest card: a soft branded surface instead of a flat row. */
+#checkout-modal .checkout-profile {
+  background: linear-gradient(180deg, #fbfcff, #f3f6ff);
+  border: 1px solid #e7ecfb;
+  border-radius: 14px;
+  padding: 0.7rem 0.8rem;
+}
+
+/* 4 ── Stat tiles: clean white surface, softer line. */
+#checkout-modal .stat-tile {
+  background: #ffffff;
+  border-color: #e9edf5;
+  padding: 0.6rem 0.4rem;
+}
+#checkout-modal .stat-label { color: #6b7488; }
+
+/* 5 ── Balance hero: a settled ₹0 reads as positive, not dead grey. */
+#checkout-modal .balance-hero.balance-state-zero {
+  background: rgba(16, 185, 129, 0.08);
+  border-color: rgba(16, 185, 129, 0.18);
+}
+#checkout-modal .balance-hero.balance-state-zero .balance-hero-icon {
+  background: rgba(16, 185, 129, 0.16);
+  color: var(--success);
+}
+#checkout-modal .balance-hero.balance-state-zero #checkout-balance { color: #0b7a53; }
+#checkout-modal #checkout-balance { font-size: 1.22rem; letter-spacing: -0.01em; }
+
+/* 6 ── Footer actions: consistent radius, a confident primary. */
+#checkout-modal .modal-footer .btn,
+#checkout-modal .checkout-actions button { border-radius: 12px; }

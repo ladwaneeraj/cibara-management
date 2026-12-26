@@ -7576,3 +7576,57 @@ button.room-unblock-btn { cursor: pointer; }
 /* 6 ── Footer actions: consistent radius, a confident primary. */
 #checkout-modal .modal-footer .btn,
 #checkout-modal .checkout-actions button { border-radius: 12px; }
+
+/* ══════════════════════════════════════════════════════════════════════
+   Check-in modal — matching SaaS polish pass (scoped to #checkin-modal).
+   Presentation only; shared .form-* rules elsewhere are untouched.
+   ══════════════════════════════════════════════════════════════════════ */
+
+/* Sections: real breathing room and a soft divider between them. */
+#checkin-modal .form-section {
+  padding: 0.95rem 0;
+  border-bottom: 1px solid #edf0f6;
+}
+#checkin-modal .form-section:first-child { padding-top: 0.2rem; }
+
+/* Labels: crisper, quieter, a touch tighter to their field. */
+#checkin-modal .form-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #475067;
+  margin-bottom: 0.35rem;
+}
+
+/* Inputs: softer line, consistent radius, a clear focus ring. */
+#checkin-modal .form-control {
+  border: 1px solid #e3e8f2;
+  border-radius: 10px;
+  padding: 0.72rem 0.8rem;
+  font-size: 0.95rem;
+  background: #fff;
+}
+#checkin-modal .form-control:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(67, 97, 238, 0.12);
+}
+
+/* Room dropdown in the header: match the input language. */
+#checkin-modal .room-dropdown {
+  border-radius: 10px;
+}
+
+/* Payment buttons: rounded, confident, same family as checkout. */
+#checkin-modal .payment-btn {
+  border-radius: 10px;
+  font-weight: 600;
+  font-size: 0.9rem;
+  padding: 0.75rem;
+}
+
+/* Submit: a full-width primary with a little lift. */
+#checkin-modal .submit-btn.action-btn {
+  border-radius: 12px;
+  padding: 0.95rem;
+  font-weight: 700;
+  box-shadow: 0 8px 18px -6px rgba(67, 97, 238, 0.5);
+}

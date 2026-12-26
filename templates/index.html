@@ -5642,19 +5642,30 @@
           <!-- Invoice Photo — compact inline attach.
                Hidden by expense.js _onCategoryChange for salary, rent, and
                petty_cash categories — those don't need attachment proof. -->
-          <div id="invoice-photo-section" style="border-top:1px solid #edf2f7;margin:0.65rem 0;">
-            <div style="display:flex;align-items:center;gap:0.6rem;margin-top:0.65rem;">
-              <input type="file" id="expense-invoice-file" accept="image/*,.pdf" style="display:none;" />
-              <button type="button" id="invoice-attach-btn"
-                style="display:flex;align-items:center;gap:0.35rem;background:#f0f4f8;border:1px solid #cbd5e0;border-radius:7px;padding:0.35rem 0.75rem;font-size:0.8rem;cursor:pointer;color:#4a5568;white-space:nowrap;">
-                <i class="fas fa-paperclip" style="font-size:0.78rem;"></i> Attach Invoice
-              </button>
-              <span id="invoice-attach-status" style="font-size:0.78rem;color:#718096;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-                No file attached
-              </span>
+          <style>
+            @keyframes ocr-shimmer { 0% { background-position: -200px 0; } 100% { background-position: calc(200px + 100%) 0; } }
+            #invoice-attach-btn.drag { border-color: #3182ce; background: #ebf4ff; }
+            #invoice-ocr-skeleton .ocr-sk-row { display:flex; align-items:center; gap:0.5rem; margin-bottom:0.4rem; }
+            #invoice-ocr-skeleton .ocr-sk-label { font-size:0.7rem; color:#a0aec0; width:52px; flex:none; }
+            #invoice-ocr-skeleton .ocr-sk-bar { height:12px; border-radius:4px; background:#edf2f7; background-image:linear-gradient(90deg,#edf2f7 0,#f7fafc 80px,#edf2f7 160px); background-size:200px 100%; animation:ocr-shimmer 1.2s infinite linear; }
+          </style>
+          <div id="invoice-photo-section" style="border-top:1px solid #edf2f7;margin:0.65rem 0;padding-top:0.65rem;">
+            <input type="file" id="expense-invoice-file" accept="image/*,.pdf" style="display:none;" />
+            <div id="invoice-attach-btn" role="button" tabindex="0" aria-label="Scan or drop a bill to auto-read it"
+              style="display:flex;align-items:center;gap:0.6rem;border:1.5px dashed #cbd5e0;border-radius:10px;padding:0.7rem 0.85rem;cursor:pointer;background:#f8fafc;transition:border-color .15s,background .15s;">
+              <div style="width:34px;height:34px;border-radius:8px;background:#ebf4ff;color:#3182ce;display:flex;align-items:center;justify-content:center;flex:none;"><i class="fas fa-camera"></i></div>
+              <div style="flex:1;min-width:0;">
+                <div style="font-size:0.84rem;font-weight:600;color:#2d3748;">Scan or drop a bill</div>
+                <span id="invoice-attach-status" style="font-size:0.74rem;color:#718096;display:block;line-height:1.35;">Auto-reads vendor, amount &amp; GST</span>
+              </div>
               <button type="button" id="invoice-upload-remove"
-                style="display:none;background:none;border:none;color:#e53e3e;cursor:pointer;font-size:1rem;line-height:1;padding:0 4px;"
+                style="display:none;background:none;border:none;color:#e53e3e;cursor:pointer;font-size:1.1rem;line-height:1;padding:0 4px;flex:none;"
                 title="Remove">×</button>
+            </div>
+            <div id="invoice-ocr-skeleton" style="display:none;margin-top:0.55rem;" aria-hidden="true">
+              <div class="ocr-sk-row"><span class="ocr-sk-label">Vendor</span><span class="ocr-sk-bar" style="flex:1;max-width:62%;"></span></div>
+              <div class="ocr-sk-row"><span class="ocr-sk-label">Amount</span><span class="ocr-sk-bar" style="flex:1;max-width:38%;"></span></div>
+              <div class="ocr-sk-row"><span class="ocr-sk-label">GST</span><span class="ocr-sk-bar" style="flex:1;max-width:50%;"></span></div>
             </div>
             <input type="hidden" id="expense-invoice-photo-url" value="" />
           </div>

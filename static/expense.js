@@ -677,6 +677,9 @@ function initializeExpense() {
   }
 
   _initInvoiceUpload();
+  // Probe OCR availability once so the capture card's copy is correct
+  // before the first open (promise-only; never blocks init).
+  _checkOcrEnabled().then(() => _resetUploadStatus()).catch(() => {});
 
   // "Manage list" inside the expense modal — opens the admin-only
   // preset manager. The button itself is hidden for non-admins in
@@ -1140,6 +1143,21 @@ function _initInvoiceUpload() {
 
   if (attachBtn && fileInput) {
     attachBtn.addEventListener("click", () => { if (!_invoiceUploadInProgress) fileInput.click(); });
+    attachBtn.addEventListener("keydown", (e) => {
+      if ((e.key === "Enter" || e.key === " ") && !_invoiceUploadInProgress) { e.preventDefault(); fileInput.click(); }
+    });
+    // Drag-and-drop a bill straight onto the card (desktop with WhatsApp Web
+    // / a file manager open beside the app).
+    ["dragenter", "dragover"].forEach((ev) => attachBtn.addEventListener(ev, (e) => {
+      e.preventDefault(); if (!_invoiceUploadInProgress) attachBtn.classList.add("drag");
+    }));
+    ["dragleave", "dragend"].forEach((ev) => attachBtn.addEventListener(ev, () => attachBtn.classList.remove("drag")));
+    attachBtn.addEventListener("drop", (e) => {
+      e.preventDefault(); attachBtn.classList.remove("drag");
+      if (_invoiceUploadInProgress) return;
+      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f) _acceptInvoiceFile(f);
+    });
     fileInput.addEventListener("change", _onInvoiceFileSelected);
   }
   if (removeBtn) removeBtn.addEventListener("click", (e) => { e.stopPropagation(); _clearInvoiceUpload(); });
@@ -1150,6 +1168,11 @@ async function _onInvoiceFileSelected(e) {
   // Clear the input straight away so re-picking the SAME file after a
   // cancelled crop still fires a change event.
   e.target.value = "";
+  await _acceptInvoiceFile(picked);
+}
+
+// Shared file path for both the picker and drag-and-drop.
+async function _acceptInvoiceFile(picked) {
   if (!picked) return;
 
   if (picked.size > 5 * 1024 * 1024) {
@@ -1300,6 +1323,7 @@ async function _runInvoiceOcr(file) {
       const rb = document.getElementById("invoice-rescan-btn");
       if (rb) rb.addEventListener("click", (ev) => {
         ev.preventDefault();
+        ev.stopPropagation();   // don't let the click re-open the file picker (card is clickable)
         if (_pendingInvoiceFile) _runInvoiceOcr(_pendingInvoiceFile);
       });
     }
@@ -1348,6 +1372,10 @@ function _setOcrInlineStatus(state, message, autoHideMs) {
   // petty_cash (categories that disable invoice attach).
   const section = document.getElementById("invoice-photo-section");
   if (!section) return;
+
+  // The scanning skeleton shows only while the bill is being read.
+  const skeleton = document.getElementById("invoice-ocr-skeleton");
+  if (skeleton) skeleton.style.display = state === "loading" ? "block" : "none";
 
   let pill = document.getElementById("invoice-ocr-status");
   if (!pill) {
@@ -1514,8 +1542,13 @@ function _clearInvoiceUpload() {
 function _resetUploadStatus() {
   const statusEl  = document.getElementById("invoice-attach-status");
   const removeBtn = document.getElementById("invoice-upload-remove");
-  if (statusEl) statusEl.textContent = "No file attached";
+  // When OCR is off (no GEMINI key) don't promise auto-read — just an attach.
+  if (statusEl) statusEl.textContent = _ocrEnabled === false
+    ? "Attach a bill photo or PDF"
+    : "Auto-reads vendor, amount & GST";
   if (removeBtn) removeBtn.style.display = "none";
+  const skeleton = document.getElementById("invoice-ocr-skeleton");
+  if (skeleton) skeleton.style.display = "none";
 }
 
 // ─── Edit-mode entry point ───────────────────────────────────────────────────

@@ -953,18 +953,21 @@ function renderRooms() {
         )}</div>`;
       }
 
-      // Mid-stay housekeeping — compact icon chips at bottom of card
+      // Mid-stay housekeeping — one clear amber "needs cleaning" pill the desk
+      // taps when the work is done. Both pending → a single combined pill (one
+      // confirm, both photos together on 200-series rooms).
       const sc = info.service_cleaning || {};
       if (sc.room || sc.bathroom) {
-        roomContent += `<div class="hk-card-icons">`;
-        // Both pending → one chip marks both (single confirm + both photos together).
-        if (sc.room && sc.bathroom)
-          roomContent += `<span class="hk-card-icon hk-both" onclick="markHousekeepingDone(event,'${roomNumber}','both')" title="Room & bathroom — mark both done">🧹🚿</span>`;
-        if (sc.room)
-          roomContent += `<span class="hk-card-icon" onclick="markHousekeepingDone(event,'${roomNumber}','room')" title="Room cleaning — tap when done">🧹</span>`;
-        if (sc.bathroom)
-          roomContent += `<span class="hk-card-icon" onclick="markHousekeepingDone(event,'${roomNumber}','bathroom')" title="Bathroom cleaning — tap when done">🚿</span>`;
-        roomContent += `</div>`;
+        const both = sc.room && sc.bathroom;
+        const type = both ? "both" : sc.room ? "room" : "bathroom";
+        // One icon keeps the pill small enough for a ~70px card; the label and
+        // the tooltip carry the room/bath/both distinction.
+        const icon = (!sc.room && sc.bathroom) ? `<i class="fas fa-shower"></i>` : `<i class="fas fa-broom"></i>`;
+        const full = both ? "Room & bathroom" : sc.room ? "Room" : "Bathroom";
+        const short = both ? "Both" : sc.room ? "Room" : "Bath";
+        roomContent += `<div class="hk-card-icons">
+          <button type="button" class="hk-chip" onclick="markHousekeepingDone(event,'${roomNumber}','${type}')" title="Cleaning requested: ${full} — tap when done">
+            <span class="hk-chip-ic">${icon}</span><span class="hk-chip-tx">Clean ${short}</span></button></div>`;
       }
     } else {
       // For vacant rooms.
@@ -2404,6 +2407,82 @@ function _formatCheckinDisplay(raw) {
 }
 
 // Update checkout modal to refresh all information
+// ── Checkout: "Housekeeping this stay" audit ────────────────────────────────
+// Lists every mid-stay cleaning for this stay (newest first) from the room's
+// stay_timeline — what was cleaned, when, by whom, with photo thumbnails on the
+// 200-series rooms that capture them. Especially useful for long stays, where a
+// guest's room is cleaned several times before they leave. Reads existing data
+// only; the lightbox is reused from room-photos.js.
+var _coHkSets = {}, _coHkSeq = 0;
+window._coHkOpen = function (id, i) {
+  if (window.RoomPhotos && RoomPhotos.openLightbox) RoomPhotos.openLightbox(_coHkSets[id], i);
+};
+function _coHkTime(at) {
+  const d = new Date(String(at || "").replace(" ", "T"));
+  if (isNaN(d.getTime())) return String(at || "");
+  return d.toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+}
+function _coHkPhotos(photos, caption) {
+  const p = photos || {};
+  const list = [["bed", "Room & bed"], ["washroom", "Washroom"]]
+    .filter((k) => p[k[0]])
+    .map((k) => ({ url: p[k[0]], thumb: p[k[0] + "_thumb"] || "", label: k[1], caption: caption }));
+  if (!list.length) return "";
+  const id = "cohk" + (_coHkSeq++);
+  _coHkSets[id] = list;
+  return '<span class="co-hk-thumbs">' + list.map((ph, i) =>
+    `<img class="co-hk-thumb" src="${escHtml(ph.thumb || ph.url)}" alt="${escHtml(ph.label)}" loading="lazy" onclick="_coHkOpen('${id}',${i})">`
+  ).join("") + "</span>";
+}
+function _renderCheckoutHousekeeping(roomNumber) {
+  const host = document.getElementById("checkout-housekeeping");
+  if (!host) return;
+  const info = rooms[roomNumber] || {};
+  const tl = Array.isArray(info.stay_timeline) ? info.stay_timeline : [];
+  const cleans = tl
+    .filter((e) => e && e.action === "room.service_cleaning.done")
+    .sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")));
+  if (!cleans.length) { host.hidden = true; host.innerHTML = ""; return; }
+  host.hidden = false;
+  const anyPhotos = cleans.some((e) => e.photos && (e.photos.bed || e.photos.washroom));
+  const rows = cleans.map((ev) => {
+    // service is a comma list ("room", "bathroom", "room,bathroom"). Split on
+    // comma — "bathroom".includes("room") is true, so substring checks lie.
+    const parts = String(ev.service || "").split(",").map((s) => s.trim());
+    const hasBath = parts.indexOf("bathroom") >= 0;
+    const both = parts.indexOf("room") >= 0 && hasBath;
+    const label = both ? "Room & bathroom" : hasBath ? "Bathroom" : "Room";
+    const icon = both ? '<i class="fas fa-broom"></i><i class="fas fa-shower"></i>'
+      : hasBath ? '<i class="fas fa-shower"></i>' : '<i class="fas fa-broom"></i>';
+    const by = String(ev.byName || ev.by || "").trim();
+    const when = _coHkTime(ev.at);
+    const pics = _coHkPhotos(ev.photos, label + " · " + when + (by ? " · " + by : ""));
+    return `<div class="co-hk-row">
+      <span class="co-hk-ic">${icon}</span>
+      <span class="co-hk-main"><span class="co-hk-what">${escHtml(label)}</span>
+        <span class="co-hk-meta">${escHtml(when)}${by ? " · " + escHtml(by) : ""}</span></span>
+      ${pics}</div>`;
+  }).join("");
+  const n = cleans.length;
+  // Collapsed by default — a one-line summary that opens to the date-wise list
+  // with photos, so a long stay's cleaning history doesn't dominate the modal.
+  host.innerHTML =
+    `<button type="button" class="co-hk-toggle" aria-expanded="false" onclick="_coHkToggle(this)">` +
+      `<i class="fas fa-broom co-hk-blead"></i>` +
+      `<span class="co-hk-title2">Cleaned ${n} time${n === 1 ? "" : "s"} this stay</span>` +
+      (anyPhotos ? `<i class="fas fa-camera co-hk-cam" title="Photos on file"></i>` : "") +
+      `<i class="fas fa-chevron-down co-hk-caret"></i></button>` +
+    `<div class="co-hk-body" hidden>${rows}</div>`;
+}
+window._coHkToggle = function (btn) {
+  const body = btn.parentElement.querySelector(".co-hk-body");
+  if (!body) return;
+  const open = body.hidden;
+  body.hidden = !open;
+  btn.setAttribute("aria-expanded", String(open));
+  btn.classList.toggle("open", open);
+};
+
 function updateCheckoutModal(roomNumber) {
   if (!checkoutModal) {
     debugLog("Checkout modal not found");
@@ -2421,6 +2500,7 @@ function updateCheckoutModal(roomNumber) {
     checkoutRoomNumber.textContent = roomNumber;
   }
   if (window.RoomPhotos) RoomPhotos.renderStrip("checkout-room-photos", roomInfo, roomNumber);
+  _renderCheckoutHousekeeping(roomNumber);
 
   // The payment buttons are shared DOM — sync them to THIS room's own
   // pending-write state, so another room's in-flight payment/checkout can
@@ -8365,7 +8445,7 @@ async function loadBlocks() {
     blocksList = data.blocks || [];
     if (changed && typeof renderRooms === "function") renderRooms();
     const modal = document.getElementById("blocks-modal");
-    if (modal && modal.classList.contains("show")) { renderBlocksList(); renderBlkCal(); }
+    if (modal && modal.classList.contains("show")) { renderBlocksList(); }
   } catch (err) {
     console.warn("[blocks] load failed:", err);
   }
@@ -8440,7 +8520,12 @@ async function handleUnblockClick(event, blockId, roomNumber) {
 function _blkFmt(iso) {
   if (!iso) return "";
   const d = new Date(iso);
-  return isNaN(d.getTime()) ? String(iso) : d.toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  if (isNaN(d.getTime())) return String(iso);
+  const opts = { day: "numeric", month: "short" };
+  // Whole-day blocks land on midnight — the "12:00 am" is just noise, so only
+  // show a time when the block actually has one.
+  if (d.getHours() || d.getMinutes()) { opts.hour = "2-digit"; opts.minute = "2-digit"; }
+  return d.toLocaleString("en-IN", opts);
 }
 
 function renderBlocksList() {
@@ -8465,110 +8550,49 @@ function renderBlocksList() {
   }).join("");
 }
 
-// ── Block Rooms: MMT-style colour-coded range calendar ──────────────────────
-// Replaces the two datetime inputs: tap a check-in day then a check-out day.
-// Days are coloured for the currently-selected scope — past (greyed), already
-// blocked (red), and the picked range (green). Checkout day is exclusive, so a
-// one-night block is check-in + the next day. blocksList/rooms are the globals
-// the rest of this section already maintains.
-var _blkCal = { view: null, start: null, end: null };
-var _BLK_POOLS = { premium: ["200", "201", "202", "203", "204", "205", "206"], deluxe: ["223", "224", "225", "226", "227"] };
-
-function _blkYmd(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
-function _blkToday() { return _blkYmd(new Date()); }
-function _blkAddDays(ymd, delta) { const d = new Date(ymd + "T00:00:00"); d.setDate(d.getDate() + delta); return _blkYmd(d); }
-function _blkFmtShort(ymd) {
-  const d = new Date(ymd + "T00:00:00");
-  return d.getDate() + " " + ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getMonth()];
+// Block Rooms: a start date-time and an optional end date-time, each a
+// flatpickr picker (the clean light picker used elsewhere in the app). The
+// summary echoes the window; blocksList/rooms are globals this section maintains.
+function _blkFmtLocalISO(d) {
+  const p = (n) => String(n).padStart(2, "0");
+  return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + "T" + p(d.getHours()) + ":" + p(d.getMinutes()) + ":00";
 }
-
-function _blkScopeRooms() {
-  const scope = (document.getElementById("blocks-scope") || {}).value;
-  if (scope === "category") return _BLK_POOLS[(document.getElementById("blocks-category") || {}).value] || [];
-  const r = (document.getElementById("blocks-room") || {}).value;
-  return r ? [String(r)] : [];
+function _blkFmtPretty(d) {
+  return d.toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: true });
 }
-function _blkRoomsOf(b) { return b.scope === "category" ? (_BLK_POOLS[b.category] || []) : (b.room ? [String(b.room)] : []); }
-
-function _blkDayBlocked(ymd, scopeRooms) {
-  for (let i = 0; i < blocksList.length; i++) {
-    const b = blocksList[i];
-    if (!_blkRoomsOf(b).some((r) => scopeRooms.indexOf(r) >= 0)) continue;
-    const s = String(b.start).slice(0, 10), e = b.end ? String(b.end).slice(0, 10) : null;
-    if (ymd >= s && (e === null || ymd < e)) return true;
+function _blkRangeDates() {
+  const fp = (document.getElementById("blocks-range") || {})._flatpickr;
+  return fp ? fp.selectedDates : [];
+}
+function _blkInitPickers() {
+  if (!window.flatpickr) return;
+  const el = document.getElementById("blocks-range");
+  if (el && !el._flatpickr) {
+    // One range picker: pick the start day+time, then the end day+time. flatpickr
+    // keeps each end's own time in selectedDates.
+    flatpickr(el, {
+      mode: "range", enableTime: true, dateFormat: "d M Y, h:i K",
+      minDate: "today", minuteIncrement: 15, disableMobile: true,
+      onChange: _renderBlkPicked,
+    });
   }
-  return false;
-}
-function _blkInRange(ymd) {
-  if (!_blkCal.start) return false;
-  if (!_blkCal.end) return ymd === _blkCal.start;
-  // Inclusive: the date the user taps last IS blocked (the day-based server end
-  // is sent as end+1 on submit). Fixes "the last date I pick isn't blocked".
-  return ymd >= _blkCal.start && ymd <= _blkCal.end;
-}
-function _blkPickDay(ymd) {
-  if (ymd < _blkToday()) return;
-  if (!_blkCal.start || _blkCal.end) { _blkCal.start = ymd; _blkCal.end = null; }
-  else if (ymd <= _blkCal.start) { _blkCal.start = ymd; }
-  else { _blkCal.end = ymd; }
-  renderBlkCal();
 }
 function _renderBlkPicked() {
   const el = document.getElementById("blocks-picked");
   if (!el) return;
-  if (!_blkCal.start) {
+  const ds = _blkRangeDates();
+  if (!ds.length) {
     el.className = "blk-picked";
-    el.textContent = "Pick a check-in date, then a check-out date.";
+    el.textContent = "Pick a start date & time, then an end — or pick one and Create block to block until unblocked.";
     return;
   }
   const scope = (document.getElementById("blocks-scope") || {}).value;
-  const what =
-    scope === "category"
-      ? ((document.getElementById("blocks-category") || {}).selectedOptions || [{}])[0].text || "category"
-      : "Room " + (document.getElementById("blocks-room") || {}).value;
+  const what = scope === "category"
+    ? ((document.getElementById("blocks-category") || {}).selectedOptions || [{}])[0].text || "category"
+    : "Room " + (document.getElementById("blocks-room") || {}).value;
   el.className = "blk-picked active";
-  if (!_blkCal.end) {
-    el.innerHTML = "<strong>" + escHtml(what) + "</strong> — from " + _blkFmtShort(_blkCal.start)
-      + "; pick a check-out, or Create block for open-ended.";
-    return;
-  }
-  // End date is inclusive, so a one-day span (start === end) is 1 night.
-  const nights = Math.max(1, Math.round((new Date(_blkCal.end) - new Date(_blkCal.start)) / 86400000) + 1);
-  el.innerHTML = "<strong>" + escHtml(what) + "</strong> blocked " + _blkFmtShort(_blkCal.start)
-    + " → " + _blkFmtShort(_blkCal.end) + " · " + nights + " night" + (nights === 1 ? "" : "s");
-}
-function renderBlkCal() {
-  const box = document.getElementById("blocks-cal");
-  if (!box) return;
-  if (!_blkCal.view) _blkCal.view = new Date();
-  const y = _blkCal.view.getFullYear(), m = _blkCal.view.getMonth();
-  const startDow = new Date(y, m, 1).getDay(), dim = new Date(y, m + 1, 0).getDate();
-  const today = _blkToday(), scopeRooms = _blkScopeRooms();
-  const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-  const WD = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
-  let h = '<div class="blk-cal-head"><button type="button" class="blk-nav" data-blk-nav="-1" aria-label="Previous month">‹</button>'
-    + '<span class="blk-cal-title">' + MONTHS[m] + " " + y + "</span>"
-    + '<button type="button" class="blk-nav" data-blk-nav="1" aria-label="Next month">›</button></div>'
-    + '<div class="blk-legend"><span><i class="sw past"></i>Past</span><span><i class="sw blocked"></i>Blocked</span><span><i class="sw selected"></i>Your pick</span></div>'
-    + '<div class="blk-wd">' + WD.map((w) => "<span>" + w + "</span>").join("") + '</div><div class="blk-grid">';
-  for (let i = 0; i < startDow; i++) h += '<span class="blk-day other"></span>';
-  for (let d = 1; d <= dim; d++) {
-    const ymd = y + "-" + String(m + 1).padStart(2, "0") + "-" + String(d).padStart(2, "0");
-    let cls = "blk-day";
-    if (ymd < today) cls += " past";
-    else {
-      if (_blkDayBlocked(ymd, scopeRooms)) cls += " blocked";
-      if (_blkInRange(ymd)) {
-        cls += " selected";
-        if (ymd === _blkCal.start) cls += " range-start";
-        if (!_blkInRange(_blkAddDays(ymd, 1))) cls += " range-end"; // last night of the range
-      }
-    }
-    if (ymd === today) cls += " today";
-    h += '<button type="button" class="' + cls + '" data-blk-day="' + ymd + '"' + (ymd < today ? " disabled" : "") + ">" + d + "</button>";
-  }
-  box.innerHTML = h + "</div>";
-  _renderBlkPicked();
+  el.innerHTML = "<strong>" + escHtml(what) + "</strong> blocked " + escHtml(_blkFmtPretty(ds[0]))
+    + " → " + escHtml(ds[1] ? _blkFmtPretty(ds[1]) : "until unblocked");
 }
 
 function openBlocksModal() {
@@ -8579,8 +8603,11 @@ function openBlocksModal() {
     const nums = Object.keys(rooms).sort((a, b) => parseInt(a) - parseInt(b));
     sel.innerHTML = nums.map((n) => `<option value="${escHtml(n)}">${escHtml(n)}</option>`).join("");
   }
-  _blkCal = { view: new Date(), start: null, end: null };
-  renderBlkCal();
+  // Reset the range picker (flatpickr); minDate is set in init.
+  _blkInitPickers();
+  const rangeEl = document.getElementById("blocks-range");
+  if (rangeEl && rangeEl._flatpickr) rangeEl._flatpickr.clear(); else if (rangeEl) rangeEl.value = "";
+  _renderBlkPicked();
   renderBlocksList();
   modal.classList.add("show");
   loadBlocks();
@@ -8622,25 +8649,21 @@ document.addEventListener("DOMContentLoaded", function () {
     const isRoom = !scopeSel || scopeSel.value === "room";
     document.getElementById("blocks-room-group").style.display = isRoom ? "" : "none";
     document.getElementById("blocks-category-group").style.display = isRoom ? "none" : "";
-    renderBlkCal(); // scope decides which days colour as already-blocked
+    _renderBlkPicked(); // scope decides the "what" shown in the summary
   };
   if (scopeSel) { scopeSel.addEventListener("change", syncScope); syncScope(); }
-  // Changing the room / category recolours the already-blocked days.
-  const blkRoomSel = document.getElementById("blocks-room");
-  const blkCatSel = document.getElementById("blocks-category");
-  if (blkRoomSel) blkRoomSel.addEventListener("change", renderBlkCal);
-  if (blkCatSel) blkCatSel.addEventListener("change", renderBlkCal);
-  // Calendar: month nav + check-in/check-out range picking.
-  const blkCalEl = document.getElementById("blocks-cal");
-  if (blkCalEl) blkCalEl.addEventListener("click", (e) => {
-    const nav = e.target.closest("[data-blk-nav]");
-    if (nav) {
-      _blkCal.view = new Date(_blkCal.view.getFullYear(), _blkCal.view.getMonth() + Number(nav.getAttribute("data-blk-nav")), 1);
-      renderBlkCal();
-      return;
-    }
-    const day = e.target.closest("[data-blk-day]");
-    if (day && !day.disabled) _blkPickDay(day.getAttribute("data-blk-day"));
+  // Segmented scope buttons drive the hidden <select> (keeps the scope JS as-is).
+  document.querySelectorAll(".blk-seg-btn").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      document.querySelectorAll(".blk-seg-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      if (scopeSel) { scopeSel.value = btn.getAttribute("data-scope"); syncScope(); }
+    });
+  });
+  // Room / category changes refresh the summary; the range picker uses onChange.
+  ["blocks-room", "blocks-category"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener("change", _renderBlkPicked);
   });
 
   const form = document.getElementById("blocks-form");
@@ -8648,13 +8671,13 @@ document.addEventListener("DOMContentLoaded", function () {
     form.addEventListener("submit", async function (e) {
       e.preventDefault();
       const scope = scopeSel.value;
-      if (!_blkCal.start) { showNotification("Pick a check-in date on the calendar.", "error"); return; }
+      const ds = _blkRangeDates();
+      const sd = ds[0], ed = ds[1] || null;
+      if (!sd) { showNotification("Pick a start date & time.", "error"); return; }
       const body = {
         scope,
-        start: _blkCal.start + "T00:00:00",   // date only -> server treats as IST
-        // Server end is checkout-exclusive; the UI end is the last blocked day,
-        // so send end+1 to actually block through the date the user picked.
-        end: _blkCal.end ? _blkAddDays(_blkCal.end, 1) + "T00:00:00" : null,
+        start: _blkFmtLocalISO(sd),            // IST, server-side
+        end: ed ? _blkFmtLocalISO(ed) : null,  // one date picked = until unblocked
         reason: document.getElementById("blocks-reason").value.trim(),
       };
       if (scope === "room") body.room = document.getElementById("blocks-room").value;
@@ -8663,8 +8686,9 @@ document.addEventListener("DOMContentLoaded", function () {
         await _blkPost(body);
         showNotification("Block created.", "success");
         form.reset(); syncScope();
-        _blkCal = { view: _blkCal.view, start: null, end: null };
-        renderBlkCal();
+        const rp = (document.getElementById("blocks-range") || {})._flatpickr;
+        if (rp) rp.clear();
+        _renderBlkPicked();
         await loadBlocks();
       } catch (err) {
         showNotification("Could not create block: " + err.message, "error");

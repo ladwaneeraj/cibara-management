@@ -562,6 +562,83 @@ function _renderVendorTab(l) {
 }
 window.openVendorTab = openVendorTab;
 
+// ─── Recurring bills — "due now / soon" strip with one-tap, draft-to-confirm pay ─
+const DUE_BADGE = {
+  overdue:   { t: "Overdue",   bg: "#fff5f5", bd: "#feb2b2", c: "#c53030" },
+  due_today: { t: "Due today", bg: "#fffaf0", bd: "#fbd38d", c: "#b7791f" },
+  due_soon:  { t: "Due soon",  bg: "#ebf8ff", bd: "#90cdf4", c: "#2b6cb0" },
+};
+async function renderRecurringDueStrip() {
+  const strip = document.getElementById("recurring-due-strip");
+  if (!strip) return;
+  const canPay = window.CibaraAuth && typeof window.CibaraAuth.userCan === "function"
+    && window.CibaraAuth.userCan("expense.manage");
+  if (!canPay) { strip.style.display = "none"; strip.innerHTML = ""; return; }
+  let items = [];
+  try {
+    const res = await apiFetch("/recurring/list", { method: "GET" });
+    const data = await res.json().catch(() => null);
+    items = (data && data.items) || [];
+  } catch (e) { strip.style.display = "none"; return; }
+  const DUE = ["overdue", "due_today", "due_soon"];
+  const due = items.filter((t) => t.active !== false && t.due && DUE.includes(t.due.state));
+  if (!due.length) { strip.style.display = "none"; strip.innerHTML = ""; return; }   // empty state: no box
+  const order = { overdue: 0, due_today: 1, due_soon: 2 };
+  due.sort((a, b) => (order[a.due.state] - order[b.due.state]) || ((a.due.days ?? 99) - (b.due.days ?? 99)));
+  strip.style.display = "block";
+  strip.innerHTML =
+    `<div style="border:1px solid #e2e8f0;border-radius:10px;padding:0.6rem 0.75rem;margin:0.5rem 0 0.9rem;background:#fff;">
+       <div style="font-size:0.78rem;font-weight:600;color:#4a5568;margin-bottom:0.5rem;"><i class="fas fa-rotate" style="color:#3182ce;"></i> Recurring bills due</div>
+       <div id="due-strip-rows" style="display:flex;flex-direction:column;"></div>
+     </div>`;
+  const rows = document.getElementById("due-strip-rows");
+  due.forEach((t) => rows.appendChild(_dueRow(t)));
+}
+function _dueRow(t) {
+  const b = DUE_BADGE[t.due.state] || DUE_BADGE.due_soon;
+  const row = document.createElement("div");
+  row.style.cssText = "display:flex;align-items:center;gap:0.6rem;flex-wrap:wrap;padding:0.4rem 0;border-bottom:1px solid #f7fafc;";
+  row.innerHTML =
+    `<span style="font-size:0.68rem;font-weight:600;padding:2px 8px;border-radius:999px;background:${b.bg};border:1px solid ${b.bd};color:${b.c};flex:none;">${b.t}</span>
+     <span style="flex:1;min-width:120px;font-size:0.85rem;color:#2d3748;">${_escHtml(t.name || "Recurring")}<span style="color:#a0aec0;font-size:0.72rem;"> · next ${_escHtml(_fmtDateIN(t.next_due))}</span></span>
+     <span style="font-weight:600;font-size:0.9rem;">₹${Number(t.amount || 0).toLocaleString("en-IN")}</span>
+     <button type="button" class="due-pay-btn btn btn-primary" style="padding:0.25rem 0.8rem;font-size:0.8rem;flex:none;">Pay</button>`;
+  row.querySelector(".due-pay-btn").addEventListener("click", () => _openDueConfirm(row, t));
+  return row;
+}
+function _openDueConfirm(row, t) {
+  if (row.querySelector(".due-confirm")) return;   // already open
+  const box = document.createElement("div");
+  box.className = "due-confirm";
+  box.style.cssText = "flex-basis:100%;display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:0.5rem;margin:0.3rem 0 0.1rem;";
+  box.innerHTML =
+    `<span style="font-size:0.75rem;color:#718096;">Book ₹</span>
+     <input type="number" class="due-amt form-control" value="${Number(t.amount || 0)}" style="width:92px;font-size:0.82rem;padding:0.3rem;" />
+     <span style="font-size:0.75rem;color:#718096;">today?</span>
+     <button type="button" class="due-confirm-btn btn btn-primary" style="padding:0.25rem 0.7rem;font-size:0.78rem;">Confirm &amp; book</button>
+     <button type="button" class="due-cancel-btn" style="background:none;border:none;color:#718096;cursor:pointer;font-size:0.78rem;">Cancel</button>`;
+  row.appendChild(box);
+  box.querySelector(".due-cancel-btn").addEventListener("click", () => box.remove());
+  box.querySelector(".due-confirm-btn").addEventListener("click", async () => {
+    const amount = parseFloat(box.querySelector(".due-amt").value) || 0;
+    if (amount <= 0) { showNotification("Enter an amount", "error"); return; }
+    const cb = box.querySelector(".due-confirm-btn");
+    cb.disabled = true; cb.textContent = "Booking…";
+    try {
+      const res = await apiFetch("/recurring/" + encodeURIComponent(t._doc_id || t.id) + "/pay", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ amount }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!data || !data.success) { showNotification((data && data.message) || "Could not book", "error"); cb.disabled = false; cb.textContent = "Confirm & book"; return; }
+      showNotification("Booked " + (t.name || "recurring bill"), "success");
+      renderRecurringDueStrip();     // it advanced → drops off "due now"
+      if (typeof window.refreshTransactionsView === "function") window.refreshTransactionsView(true);
+    } catch (e) { showNotification("Error: " + e.message, "error"); cb.disabled = false; cb.textContent = "Confirm & book"; }
+  });
+}
+window.renderRecurringDueStrip = renderRecurringDueStrip;
+
 function initializeExpense() {
   _initExpenseDatePickers();
   _initExpenseSelects();
@@ -680,6 +757,18 @@ function initializeExpense() {
   // Probe OCR availability once so the capture card's copy is correct
   // before the first open (promise-only; never blocks init).
   _checkOcrEnabled().then(() => _resetUploadStatus()).catch(() => {});
+
+  // Re-draw the "recurring bills due" strip whenever the Transactions view
+  // refreshes (tab switch, after any expense change). Wrap once.
+  if (typeof window.refreshTransactionsView === "function" && !window.refreshTransactionsView._dueWrapped) {
+    const _origRTV = window.refreshTransactionsView;
+    window.refreshTransactionsView = function (...args) {
+      try { renderRecurringDueStrip(); } catch (e) { /* strip is best-effort */ }
+      return _origRTV.apply(this, args);
+    };
+    window.refreshTransactionsView._dueWrapped = true;
+  }
+  renderRecurringDueStrip();   // in case the Transactions tab is already open
 
   // "Manage list" inside the expense modal — opens the admin-only
   // preset manager. The button itself is hidden for non-admins in

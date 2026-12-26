@@ -1894,6 +1894,11 @@
             <h2>Transactions</h2>
           </div>
 
+          <!-- Recurring bills due now / soon — pay in a tap (draft-to-confirm).
+               Populated by renderRecurringDueStrip() in static/expense.js;
+               stays empty (no box) when nothing is due. -->
+          <div id="recurring-due-strip" style="display:none;"></div>
+
           <!-- Date Range Filter -->
           <div class="txn-date-filter">
             <div class="txn-quick-btns">

@@ -6603,9 +6603,9 @@ select.filter-select:disabled, .rpt-gst-toggle.rpt-disabled { opacity: 0.45; poi
   #register-tab .register-table,
   #bills-tab .bills-table { font-size: 0.78rem; }
   #register-tab .register-table th,
-  #bills-tab .bills-table th { padding: 0.55rem 0.5rem; }
+  #bills-tab .bills-table th { padding: 0.4rem 0.5rem; }
   #register-tab .register-table td,
-  #bills-tab .bills-table td { padding: 0.6rem 0.5rem; }
+  #bills-tab .bills-table td { padding: 0.4rem 0.5rem; }
   #register-tab .register-table tr.date-group-header > td,
   #bills-tab .bills-table tr.bl-date-header > td {
     padding: 0.5rem var(--mod-gutter);
@@ -6715,10 +6715,10 @@ select.filter-select:disabled, .rpt-gst-toggle.rpt-disabled { opacity: 0.45; poi
 @media (max-width: 768px) {
   #bills-tab .bills-tally {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0.4rem;
+    gap: 1px;
     margin-bottom: 0.6rem;
   }
-  #bills-tab .bl-card { padding: 0.4rem 0.45rem; border-radius: 8px; }
+  #bills-tab .bl-card { padding: 0.4rem 0.45rem; border-radius: 0; }
   #bills-tab .bl-card .bl-label {
     font-size: 0.55rem;
     letter-spacing: 0.02em;
@@ -7630,3 +7630,19 @@ button.room-unblock-btn { cursor: pointer; }
   font-weight: 700;
   box-shadow: 0 8px 18px -6px rgba(67, 97, 238, 0.5);
 }
+
+/* ══════════════════════════════════════════════════════════════════════
+   Transactions dashboard — minimal & compact.
+   Keep the single one-line metric strip (Cash · UPI · Total · Expenses);
+   just tighten it and add a quiet row hover. No cards. Presentation only.
+   ══════════════════════════════════════════════════════════════════════ */
+#transactions-tab .txn-analytics-cards {
+  margin-bottom: 0.7rem;
+  background: var(--surface);
+}
+#transactions-tab .txn-card { padding: 0.45rem 0.65rem; }
+#transactions-tab .txn-card-value { font-size: 0.9rem; letter-spacing: -0.01em; }
+
+/* Rows: a quiet hover so a long list is easier to track. */
+#transactions-tab .transaction-logs .log-item { transition: background 0.12s ease; }
+#transactions-tab .transaction-logs .log-item:hover { background: #f8fafc; }

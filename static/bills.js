@@ -34,23 +34,24 @@
 .bl-icon-btn.export  { background: #1d6f42; color: #fff; }
 
 /* ── Tally Dashboard ── */
+/* Minimal & compact: a flat metric row, not raised cards. */
 .bills-tally {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-  gap: 0.5rem; margin-bottom: 0.7rem;
+  grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+  gap: 1px; margin-bottom: 0.6rem;
+  background: #e8eaf0; border: 1px solid #e8eaf0;
+  border-radius: 8px; overflow: hidden;
 }
 .bl-card {
-  background: #fff; border-radius: 8px;
-  border: 1px solid #e8eaf0;
-  padding: 0.55rem 0.7rem;
-  box-shadow: 0 1px 3px rgba(0,0,0,.06);
+  background: #fff;
+  padding: 0.4rem 0.55rem;
 }
 .bl-card .bl-label {
-  font-size: 0.67rem; font-weight: 700; text-transform: uppercase;
-  letter-spacing: .04em; color: #888; margin-bottom: 0.2rem;
+  font-size: 0.6rem; font-weight: 700; text-transform: uppercase;
+  letter-spacing: .03em; color: #8a90a0; margin-bottom: 0.1rem;
 }
 .bl-card .bl-value {
-  font-size: 1rem; font-weight: 800; color: var(--primary, #3f51b5);
+  font-size: 0.9rem; font-weight: 800; color: var(--primary, #3f51b5);
 }
 .bl-card.bl-cash .bl-value   { color: #28a745; }
 .bl-card.bl-upi .bl-value    { color: #1565c0; }
@@ -1425,11 +1426,11 @@ body[data-role="admin"] .bl-pay-clickable:hover { background: #eef2ff; }
       <div class="bl-label">Invoice Count</div>
       <div class="bl-value" id="bl-tc-count">0</div>
     </div>
-    <div class="bl-card" style="border-left:3px solid #fd7e14;">
+    <div class="bl-card">
       <div class="bl-label">Pending Due</div>
       <div class="bl-value" id="bl-tc-pending" style="color:#fd7e14;">0</div>
     </div>
-    <div class="bl-card" style="border-left:3px solid #6f42c1;">
+    <div class="bl-card">
       <div class="bl-label">GST Collected</div>
       <div class="bl-value" id="bl-tc-gst" style="color:#6f42c1;">₹0</div>
       <div class="bl-note bl-note-gst">

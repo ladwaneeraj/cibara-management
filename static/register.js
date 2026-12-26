@@ -187,11 +187,11 @@ tr.reg-row-located.reg-row-located-fade > td {
   background: var(--primary, #3f51b5); color: #fff;
 }
 .register-table th {
-  padding: 0.55rem 0.45rem; text-align: left;
+  padding: 0.4rem 0.5rem; text-align: left;
   font-weight: 600; white-space: nowrap;
 }
 .register-table td {
-  padding: 0.55rem 0.45rem; border-bottom: 1px solid #f0f0f0;
+  padding: 0.35rem 0.5rem; border-bottom: 1px solid #f0f2f6;
   vertical-align: middle;
 }
 .register-table tbody tr:hover { background: #f7f9fc; }

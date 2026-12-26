@@ -590,6 +590,7 @@ body {
   transition: transform 0.2s, box-shadow 0.2s;
   position: relative;
   height: 100%;
+  min-height: 92px;
 }
 
 .room-card:hover {
@@ -1264,6 +1265,54 @@ body {
   100% {
     transform: rotate(360deg);
   }
+}
+
+/* ── Skeleton loaders ──────────────────────────────────────────────
+   Shimmer placeholders shown before the first paint of the room grid
+   and while a modal body loads. Dimensions match the real content so
+   there is no reflow when real data swaps in. */
+@keyframes skeleton-shimmer {
+  0%   { background-position: -360px 0; }
+  100% { background-position: 360px 0; }
+}
+.skeleton {
+  background: linear-gradient(90deg, var(--border) 25%, var(--light) 50%, var(--border) 75%);
+  background-size: 720px 100%;
+  animation: skeleton-shimmer 1.3s ease-in-out infinite;
+  border-radius: var(--border-radius);
+}
+.room-card.skeleton-card {
+  cursor: default;
+  pointer-events: none;
+}
+.sk-line {
+  height: 11px;
+  width: 60%;
+  margin: 0.5rem auto;
+}
+.sk-line-lg {
+  height: 16px;
+  width: 72%;
+  margin-top: 0.7rem;
+}
+.skeleton-rows {
+  padding: 0.5rem 0;
+}
+.skeleton-rows .sk-row {
+  height: 14px;
+  width: 100%;
+  margin: 0.7rem 0;
+}
+.skeleton-rows .sk-row:nth-child(2) { width: 80%; }
+.skeleton-rows .sk-row:nth-child(3) { width: 65%; }
+.skeleton-rows .sk-row:nth-child(4) { width: 90%; }
+
+/* Respect reduced-motion: no shimmer, no card lift, no modal motion. */
+@media (prefers-reduced-motion: reduce) {
+  .skeleton { animation: none; }
+  .room-card:hover { transform: none; }
+  .modal-backdrop,
+  .modal-content { transition: none; }
 }
 
 /* ── Checkout: payment / refund strip ─────────────────────────────────

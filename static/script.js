@@ -1143,6 +1143,7 @@ function renderRooms() {
   }
 
   _reconcileRoomGrid(roomsGrid, nextGrid);
+  roomsGrid.removeAttribute("aria-busy"); // clear the first-paint skeleton state
 
   // Keep the Vacant/Occupied/Cleaning/Balances filter counts in lock-step
   // with the grid. updateStats() only recomputes from the in-memory
@@ -1158,6 +1159,24 @@ function renderRooms() {
   // map; nudge it so both views stay in step with every live update.
   if (window.RoomCalendar) window.RoomCalendar.onRoomsChanged();
 }
+
+// Skeleton placeholders for the room grid's first paint — shown before the
+// first renderRooms() (i.e. before /get_data or the Firestore cache resolves).
+// The cards carry no id, so _reconcileRoomGrid() drops them the instant real
+// cards arrive; same dimensions as a real card → no reflow on swap.
+function showRoomGridSkeleton(n = 8) {
+  if (!roomsGrid || roomsGrid.childElementCount > 0) return;
+  roomsGrid.setAttribute("aria-busy", "true");
+  roomsGrid.innerHTML = Array.from({ length: n }, () => `
+    <div class="room-card skeleton-card" aria-hidden="true">
+      <div class="room-status skeleton"></div>
+      <div class="room-content">
+        <div class="skeleton sk-line sk-line-lg"></div>
+        <div class="skeleton sk-line"></div>
+      </div>
+    </div>`).join("");
+}
+window.showRoomGridSkeleton = showRoomGridSkeleton;
 
 // Handle cleaned button click (housekeeping → ready_to_inspect)
 function handleCleanedClick(event, roomNumber) {
@@ -4489,8 +4508,13 @@ function showRoomDetailsModal(roomNumber) {
 
   roomNumberSpan.textContent = roomNumber;
 
-  // Show loading indicator
-  contentDiv.innerHTML = `<div class="loading-indicator"><span class="loader"></span></div>`;
+  // Show skeleton rows while the details render (no layout jump vs. a spinner).
+  contentDiv.innerHTML = `<div class="skeleton-rows" aria-busy="true">
+    <div class="skeleton sk-row"></div>
+    <div class="skeleton sk-row"></div>
+    <div class="skeleton sk-row"></div>
+    <div class="skeleton sk-row"></div>
+  </div>`;
 
   setTimeout(() => {
     const info = rooms[roomNumber];
@@ -7245,6 +7269,10 @@ document.addEventListener("DOMContentLoaded", function () {
 
   // Initialize service buttons
   initServiceButtons();
+
+  // Paint skeleton cards until the first real render (fetchData or the
+  // Firestore listener) replaces them.
+  showRoomGridSkeleton();
 
   // Fetch initial data.
   //

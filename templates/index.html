@@ -1971,6 +1971,11 @@
             <h2>Transactions</h2>
           </div>
 
+          <!-- Recurring bills due now / soon — pay in a tap (draft-to-confirm).
+               Populated by renderRecurringDueStrip() in static/expense.js;
+               stays empty (no box) when nothing is due. -->
+          <div id="recurring-due-strip" style="display:none;"></div>
+
           <!-- Date Range Filter -->
           <div class="txn-date-filter">
             <div class="txn-quick-btns">
@@ -2334,6 +2339,7 @@
                   <div class="rpt-export-menu" id="rpt-export-menu" hidden>
                     <button type="button" id="rpt-export-xlsx"><i class="fas fa-file-excel"></i> Excel — full report</button>
                     <button type="button" id="rpt-export-csv"><i class="fas fa-file-csv"></i> CSV — current view</button>
+                    <button type="button" id="rpt-export-gst"><i class="fas fa-file-invoice-dollar"></i> GST purchase register (CSV)</button>
                   </div>
                 </div>
               </div>
@@ -5436,6 +5442,17 @@
       </div>
     </div>
 
+    <!-- Vendor running-tab modal (the pay-now, bill-later / Bisleri flow) -->
+    <div class="modal-backdrop" id="vendor-tab-modal">
+      <div class="modal-content" style="max-width:460px;border-radius:14px;padding:0;display:flex;flex-direction:column;max-height:92vh;overflow:hidden;">
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:0.9rem 1.1rem;border-bottom:1px solid #edf2f7;">
+          <div style="font-weight:600;font-size:1rem;"><i class="fas fa-file-invoice-dollar" style="color:#3182ce;"></i> Vendor tab</div>
+          <button type="button" id="vendor-tab-close" aria-label="Close" style="background:transparent;border:none;font-size:1.3rem;cursor:pointer;color:#718096;line-height:1;">&times;</button>
+        </div>
+        <div id="vendor-tab-body" style="padding:1rem 1.1rem;overflow-y:auto;"></div>
+      </div>
+    </div>
+
     <!-- Add the Expense Modal -->
     <div class="modal-backdrop" id="expense-modal">
       <div class="modal-content" style="max-width:480px;border-radius:14px;padding:0;display:flex;flex-direction:column;max-height:92vh;overflow:hidden;">
@@ -5563,6 +5580,29 @@
               style="font-size:1rem;font-weight:600;padding:0.42rem 0.6rem;" />
           </div>
 
+          <!-- Vendor part-payment (bill later) + recurring; purchase-type categories -->
+          <div id="expense-extra-toggles" style="display:none;margin-bottom:0.6rem;">
+            <label style="display:flex;align-items:center;gap:0.5rem;cursor:pointer;font-size:0.85rem;font-weight:500;">
+              <input type="checkbox" id="expense-advance" style="width:15px;height:15px;accent-color:#3182ce;" />
+              Part-payment to a vendor (bill comes later)
+            </label>
+            <div id="expense-advance-fields" style="display:none;margin:0.5rem 0;background:#f7fafc;border-radius:8px;padding:0.6rem;border:1px solid #e2e8f0;">
+              <label class="form-label" for="expense-adv-vendor" style="font-size:0.78rem;">Vendor / Supplier</label>
+              <div style="position:relative;">
+                <input type="text" class="form-control" id="expense-adv-vendor" autocomplete="off"
+                  placeholder="Vendor name" style="font-size:0.88rem;padding:0.42rem 0.6rem;" />
+                <div id="expense-adv-vendor-suggest" role="listbox"
+                  style="display:none;position:absolute;left:0;right:0;top:100%;z-index:30;background:#fff;border:1px solid #e2e8f0;border-radius:8px;margin-top:2px;max-height:220px;overflow:auto;box-shadow:0 4px 12px rgba(0,0,0,0.08);"></div>
+              </div>
+              <div id="expense-adv-vendor-hint" style="display:none;font-size:0.72rem;color:#718096;margin-top:3px;"></div>
+              <div style="font-size:0.72rem;color:#3182ce;margin-top:4px;">Adds to the vendor's running tab — attach the one bill at month-end to book GST.</div>
+            </div>
+            <label id="expense-repeat-label" style="display:flex;align-items:center;gap:0.5rem;cursor:pointer;font-size:0.85rem;font-weight:500;margin-top:0.35rem;">
+              <input type="checkbox" id="expense-repeat" style="width:15px;height:15px;accent-color:#3182ce;" />
+              Repeat every month (rent, subscriptions…)
+            </label>
+          </div>
+
           <!-- Divider + Bill section -->
           <div id="has-bill-group" style="display:none;margin-bottom:0.5rem;">
             <div style="border-top:1px solid #edf2f7;margin-bottom:0.65rem;"></div>
@@ -5598,8 +5638,13 @@
             <div id="gst-fields" style="display:none;background:#fafbfc;border-radius:8px;padding:0.75rem;margin-bottom:0.5rem;border:1px solid #edf2f7;">
               <div class="form-group" style="margin-bottom:0.6rem;">
                 <label class="form-label" for="expense-vendor-name" style="font-size:0.78rem;">Vendor / Supplier Name</label>
-                <input type="text" class="form-control" id="expense-vendor-name"
-                  placeholder="Vendor name" style="font-size:0.88rem;padding:0.42rem 0.6rem;" />
+                <div style="position:relative;">
+                  <input type="text" class="form-control" id="expense-vendor-name" autocomplete="off"
+                    placeholder="Vendor name" style="font-size:0.88rem;padding:0.42rem 0.6rem;" />
+                  <div id="expense-vendor-suggest" role="listbox"
+                    style="display:none;position:absolute;left:0;right:0;top:100%;z-index:30;background:#fff;border:1px solid #e2e8f0;border-radius:8px;margin-top:2px;max-height:220px;overflow:auto;box-shadow:0 4px 12px rgba(0,0,0,0.08);"></div>
+                </div>
+                <div id="expense-vendor-hint" style="display:none;font-size:0.72rem;color:var(--text-muted,#718096);margin-top:3px;"></div>
               </div>
               <div class="form-group" style="margin-bottom:0.6rem;">
                 <label class="form-label" for="expense-vendor-gstin" style="font-size:0.78rem;">Vendor GSTIN <span style="font-weight:normal;opacity:0.6;">(optional)</span></label>
@@ -5680,19 +5725,30 @@
           <!-- Invoice Photo — compact inline attach.
                Hidden by expense.js _onCategoryChange for salary, rent, and
                petty_cash categories — those don't need attachment proof. -->
-          <div id="invoice-photo-section" style="border-top:1px solid #edf2f7;margin:0.65rem 0;">
-            <div style="display:flex;align-items:center;gap:0.6rem;margin-top:0.65rem;">
-              <input type="file" id="expense-invoice-file" accept="image/*,.pdf" style="display:none;" />
-              <button type="button" id="invoice-attach-btn"
-                style="display:flex;align-items:center;gap:0.35rem;background:#f0f4f8;border:1px solid #cbd5e0;border-radius:7px;padding:0.35rem 0.75rem;font-size:0.8rem;cursor:pointer;color:#4a5568;white-space:nowrap;">
-                <i class="fas fa-paperclip" style="font-size:0.78rem;"></i> Attach Invoice
-              </button>
-              <span id="invoice-attach-status" style="font-size:0.78rem;color:#718096;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-                No file attached
-              </span>
+          <style>
+            @keyframes ocr-shimmer { 0% { background-position: -200px 0; } 100% { background-position: calc(200px + 100%) 0; } }
+            #invoice-attach-btn.drag { border-color: #3182ce; background: #ebf4ff; }
+            #invoice-ocr-skeleton .ocr-sk-row { display:flex; align-items:center; gap:0.5rem; margin-bottom:0.4rem; }
+            #invoice-ocr-skeleton .ocr-sk-label { font-size:0.7rem; color:#a0aec0; width:52px; flex:none; }
+            #invoice-ocr-skeleton .ocr-sk-bar { height:12px; border-radius:4px; background:#edf2f7; background-image:linear-gradient(90deg,#edf2f7 0,#f7fafc 80px,#edf2f7 160px); background-size:200px 100%; animation:ocr-shimmer 1.2s infinite linear; }
+          </style>
+          <div id="invoice-photo-section" style="border-top:1px solid #edf2f7;margin:0.65rem 0;padding-top:0.65rem;">
+            <input type="file" id="expense-invoice-file" accept="image/*,.pdf" style="display:none;" />
+            <div id="invoice-attach-btn" role="button" tabindex="0" aria-label="Scan or drop a bill to auto-read it"
+              style="display:flex;align-items:center;gap:0.6rem;border:1.5px dashed #cbd5e0;border-radius:10px;padding:0.7rem 0.85rem;cursor:pointer;background:#f8fafc;transition:border-color .15s,background .15s;">
+              <div style="width:34px;height:34px;border-radius:8px;background:#ebf4ff;color:#3182ce;display:flex;align-items:center;justify-content:center;flex:none;"><i class="fas fa-camera"></i></div>
+              <div style="flex:1;min-width:0;">
+                <div style="font-size:0.84rem;font-weight:600;color:#2d3748;">Scan or drop a bill</div>
+                <span id="invoice-attach-status" style="font-size:0.74rem;color:#718096;display:block;line-height:1.35;">Auto-reads vendor, amount &amp; GST</span>
+              </div>
               <button type="button" id="invoice-upload-remove"
-                style="display:none;background:none;border:none;color:#e53e3e;cursor:pointer;font-size:1rem;line-height:1;padding:0 4px;"
+                style="display:none;background:none;border:none;color:#e53e3e;cursor:pointer;font-size:1.1rem;line-height:1;padding:0 4px;flex:none;"
                 title="Remove">×</button>
+            </div>
+            <div id="invoice-ocr-skeleton" style="display:none;margin-top:0.55rem;" aria-hidden="true">
+              <div class="ocr-sk-row"><span class="ocr-sk-label">Vendor</span><span class="ocr-sk-bar" style="flex:1;max-width:62%;"></span></div>
+              <div class="ocr-sk-row"><span class="ocr-sk-label">Amount</span><span class="ocr-sk-bar" style="flex:1;max-width:38%;"></span></div>
+              <div class="ocr-sk-row"><span class="ocr-sk-label">GST</span><span class="ocr-sk-bar" style="flex:1;max-width:50%;"></span></div>
             </div>
             <input type="hidden" id="expense-invoice-photo-url" value="" />
           </div>

@@ -5,6 +5,8 @@ READ  → expenses collection (primary, via expense_service)
 WRITE → expenses collection (primary) + minimal stub in payments (backward-compat)
 """
 
+import csv
+import io
 import os
 import uuid
 from flask import Blueprint, request, jsonify
@@ -835,6 +837,78 @@ def _num(v):
         return float(v or 0)
     except (TypeError, ValueError):
         return 0.0
+
+
+@reports_bp.route("/expenses/gst_export", methods=["GET"])
+@requires_permission("expense.view")
+def expenses_gst_export():
+    """
+    Purchase register / ITC export as CSV for a date range — the "easy filing"
+    half of the expense work. One row per GST-bearing inward supply: date,
+    vendor, GSTIN, taxable value, rate, CGST, SGST, total, bill number. GST is
+    split equally into CGST + SGST (KA-29 intra-state — the app's convention
+    everywhere else). Reuses the same read + GST filter + split-leg dedupe as
+    /expenses_gst so the figures match the ITC sheet exactly.
+
+    Query: ?from=YYYY-MM-DD&to=YYYY-MM-DD (inclusive).
+    """
+    start_date = (request.args.get("from") or "").strip()
+    end_date = (request.args.get("to") or "").strip()
+    if not start_date or not end_date:
+        return jsonify(success=False, message="from and to are required."), 400
+    try:
+        datetime.strptime(start_date, "%Y-%m-%d")
+        _end_dt = datetime.strptime(end_date, "%Y-%m-%d")
+    except ValueError:
+        return jsonify(success=False, message="Dates must be YYYY-MM-DD."), 400
+    end_exclusive = (_end_dt + timedelta(days=1)).strftime("%Y-%m-%d")
+
+    all_expenses = expense_service.query_expenses_by_date_range(start_date, end_exclusive) or []
+
+    def _has_gst(e):
+        # Same rule as /expenses_gst: flagged has_gst, or a positive tax amount
+        # (booking.com commission carries GST under commission_gst).
+        if e.get("has_gst") is True:
+            return True
+        return _num(e.get("gst_amount")) > 0 or _num(e.get("commission_gst")) > 0
+
+    gst_expenses = _dedupe_split_groups([e for e in all_expenses if _has_gst(e)])
+    gst_expenses.sort(key=lambda e: (str(e.get("date", "")), str(e.get("time", ""))))
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["date", "vendor", "gstin", "taxable_amount", "gst_rate",
+                     "cgst", "sgst", "total", "bill_number"])
+    sum_cgst = sum_sgst = sum_gst = 0.0
+    for e in gst_expenses:
+        taxable = _num(e.get("taxable_amount"))
+        gst = _num(e.get("gst_amount")) or _num(e.get("commission_gst"))
+        cgst = round(gst / 2, 2)
+        sgst = round(gst - cgst, 2)        # remainder paisa → SGST, so cgst+sgst == gst
+        total = round(taxable + gst, 2)
+        sum_cgst += cgst
+        sum_sgst += sgst
+        sum_gst += gst
+        writer.writerow([
+            e.get("date", ""),
+            e.get("vendor_name", "") or e.get("paid_to", ""),
+            e.get("vendor_gstin", ""),
+            f"{taxable:.2f}",
+            e.get("gst_rate", ""),
+            f"{cgst:.2f}", f"{sgst:.2f}", f"{total:.2f}",
+            e.get("invoice_number", "") or e.get("bill_number", ""),
+        ])
+
+    # Self-check: the ITC split must reconcile to the booked tax (paisa tolerance).
+    assert abs((sum_cgst + sum_sgst) - sum_gst) < 0.05, "ITC split does not reconcile"
+
+    fname = f"gst_purchase_register_{start_date}_to_{end_date}.csv"
+    # Return a (body, status, headers) tuple instead of flask.Response so the
+    # module still imports under the legacy tests' lightweight flask stub.
+    return (buf.getvalue(), 200, {
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition": f'attachment; filename="{fname}"',
+    })
 
 
 def summarise_expenses(expenses: list) -> dict:

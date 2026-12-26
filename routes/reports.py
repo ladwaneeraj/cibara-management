@@ -9,7 +9,7 @@ import csv
 import io
 import os
 import uuid
-from flask import Blueprint, request, jsonify, Response
+from flask import Blueprint, request, jsonify
 from datetime import datetime, timedelta
 from firebase_admin import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
@@ -903,8 +903,12 @@ def expenses_gst_export():
     assert abs((sum_cgst + sum_sgst) - sum_gst) < 0.05, "ITC split does not reconcile"
 
     fname = f"gst_purchase_register_{start_date}_to_{end_date}.csv"
-    return Response(buf.getvalue(), mimetype="text/csv",
-                    headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+    # Return a (body, status, headers) tuple instead of flask.Response so the
+    # module still imports under the legacy tests' lightweight flask stub.
+    return (buf.getvalue(), 200, {
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition": f'attachment; filename="{fname}"',
+    })
 
 
 def summarise_expenses(expenses: list) -> dict:

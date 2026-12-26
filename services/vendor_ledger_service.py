@@ -121,6 +121,54 @@ def _period_rank(period: str) -> int:
         return 0
 
 
+def suggest_vendors(ledgers: list, q: str = "", limit: int = 8) -> list:
+    """Rank and de-duplicate known vendors for the "paid to" autocomplete.
+
+    Pure function — callers pass ``list_ledgers()``; no Firestore here. One
+    entry per vendor key (periods collapsed); ``period_balance`` is the
+    paid_total of the vendor's most-recent OPEN period (0 if none open).
+    An empty ``q`` returns all known vendors (recency first)."""
+    ql = (q or "").strip().lower()
+    qkey = vendor_key(q) if ql else ""
+    by_key: dict = {}
+    for l in (ledgers or []):
+        name = (l.get("vendor_name") or "").strip()
+        if not name:
+            continue
+        k = vendor_key(name)
+        agg = by_key.get(k)
+        if agg is None:
+            agg = {"name": name, "key": k, "gstin": "", "period_balance": 0,
+                   "_rank": -1, "_open_rank": -1}
+            by_key[k] = agg
+        gstin = (l.get("vendor_gstin") or "").strip()
+        if gstin:
+            agg["gstin"] = gstin
+        rank = _period_rank(l.get("period", ""))
+        if rank >= agg["_rank"]:
+            agg["_rank"] = rank
+            agg["name"] = name
+        if l.get("status") == STATUS_OPEN and rank >= agg["_open_rank"]:
+            agg["_open_rank"] = rank
+            agg["period_balance"] = int(l.get("paid_total", 0) or 0)
+
+    def _match_rank(agg) -> int:
+        if not ql:
+            return 1
+        if agg["key"].startswith(qkey) or agg["name"].lower().startswith(ql):
+            return 0
+        if qkey in agg["key"] or ql in agg["name"].lower():
+            return 1
+        return 9
+
+    rows = [(_match_rank(a), a) for a in by_key.values()]
+    rows = [(mr, a) for mr, a in rows if mr < 9]
+    rows.sort(key=lambda t: (t[0], -t[1]["period_balance"], -t[1]["_rank"],
+                             t[1]["name"].lower()))
+    return [{"name": a["name"], "key": a["key"], "gstin": a["gstin"],
+             "period_balance": a["period_balance"]} for _, a in rows[:limit]]
+
+
 # ---------------------------------------------------------------------------
 # Write — link a part-payment
 # ---------------------------------------------------------------------------

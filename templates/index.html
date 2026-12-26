@@ -5521,8 +5521,13 @@
             <div id="gst-fields" style="display:none;background:#fafbfc;border-radius:8px;padding:0.75rem;margin-bottom:0.5rem;border:1px solid #edf2f7;">
               <div class="form-group" style="margin-bottom:0.6rem;">
                 <label class="form-label" for="expense-vendor-name" style="font-size:0.78rem;">Vendor / Supplier Name</label>
-                <input type="text" class="form-control" id="expense-vendor-name"
-                  placeholder="Vendor name" style="font-size:0.88rem;padding:0.42rem 0.6rem;" />
+                <div style="position:relative;">
+                  <input type="text" class="form-control" id="expense-vendor-name" autocomplete="off"
+                    placeholder="Vendor name" style="font-size:0.88rem;padding:0.42rem 0.6rem;" />
+                  <div id="expense-vendor-suggest" role="listbox"
+                    style="display:none;position:absolute;left:0;right:0;top:100%;z-index:30;background:#fff;border:1px solid #e2e8f0;border-radius:8px;margin-top:2px;max-height:220px;overflow:auto;box-shadow:0 4px 12px rgba(0,0,0,0.08);"></div>
+                </div>
+                <div id="expense-vendor-hint" style="display:none;font-size:0.72rem;color:var(--text-muted,#718096);margin-top:3px;"></div>
               </div>
               <div class="form-group" style="margin-bottom:0.6rem;">
                 <label class="form-label" for="expense-vendor-gstin" style="font-size:0.78rem;">Vendor GSTIN <span style="font-weight:normal;opacity:0.6;">(optional)</span></label>

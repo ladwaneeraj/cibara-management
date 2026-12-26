@@ -392,9 +392,72 @@ function _initExpenseSelects() {
   });
 }
 
+// ─── Vendor autocomplete (dedup: reuse one saved vendor name) ───────────────
+// Suggests known vendors (from their ledgers) under the vendor-name field so
+// the same supplier is picked by one name instead of re-typed five ways.
+let _vendorSuggestTimer = null;
+function _initVendorAutocomplete() {
+  const input = document.getElementById("expense-vendor-name");
+  const box = document.getElementById("expense-vendor-suggest");
+  const hint = document.getElementById("expense-vendor-hint");
+  const gstinEl = document.getElementById("expense-vendor-gstin");
+  if (!input || !box || input._vendorAcWired) return;
+  input._vendorAcWired = true;
+
+  const hide = () => { box.style.display = "none"; box.innerHTML = ""; };
+  function pick(v) {
+    input.value = v.name || "";
+    if (gstinEl && v.gstin) gstinEl.value = v.gstin;
+    if (hint) {
+      if (v.period_balance > 0) {
+        hint.style.display = "block";
+        hint.textContent = "On this vendor's tab this month: ₹" +
+          Number(v.period_balance).toLocaleString("en-IN");
+      } else { hint.style.display = "none"; }
+    }
+    hide();
+  }
+  async function run() {
+    const q = input.value.trim();
+    try {
+      const res = await apiFetch("/expenses/vendors/suggest?q=" +
+        encodeURIComponent(q) + "&limit=8", { method: "GET" });
+      if (!res.ok) return hide();
+      const data = await res.json();
+      const vendors = (data && data.vendors) || [];
+      if (!vendors.length) return hide();
+      box.innerHTML = vendors.map((v, i) =>
+        `<div class="vac-row" role="option" tabindex="0" data-i="${i}" ` +
+        `style="padding:0.45rem 0.6rem;cursor:pointer;border-bottom:1px solid #f1f5f9;font-size:0.84rem;">` +
+        `<span style="font-weight:500;">${_escHtml(v.name || "")}</span>` +
+        (v.period_balance > 0 ? ` <span style="color:#718096;font-size:0.75rem;">· ₹${Number(v.period_balance).toLocaleString("en-IN")} on tab</span>` : "") +
+        (v.gstin ? ` <span style="color:#a0aec0;font-size:0.72rem;">· ${_escHtml(v.gstin)}</span>` : "") +
+        `</div>`).join("");
+      box.style.display = "block";
+      box.querySelectorAll(".vac-row").forEach((r) => {
+        const v = vendors[+r.dataset.i];
+        r.addEventListener("click", () => pick(v));
+        r.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(v); }
+        });
+      });
+    } catch (e) { hide(); }
+  }
+  input.addEventListener("input", () => {
+    if (hint) hint.style.display = "none";
+    clearTimeout(_vendorSuggestTimer);
+    _vendorSuggestTimer = setTimeout(run, 220);
+  });
+  input.addEventListener("focus", () => { if (input.value.trim()) run(); });
+  document.addEventListener("click", (e) => {
+    if (!box.contains(e.target) && e.target !== input) hide();
+  });
+}
+
 function initializeExpense() {
   _initExpenseDatePickers();
   _initExpenseSelects();
+  _initVendorAutocomplete();
 
   const addExpenseBtn = document.getElementById("add-expense-btn");
   if (addExpenseBtn) addExpenseBtn.addEventListener("click", () => {

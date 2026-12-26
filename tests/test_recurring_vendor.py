@@ -51,6 +51,27 @@ def test_vendor_key_and_period():
     assert V.period_of("2026-12-18") == "2026-12"
 
 
+def test_suggest_vendors_matches_dedups_and_ranks():
+    ledgers = [
+        {"vendor_name": "Bisleri Water Supply", "vendor_gstin": "29ABCDE1234F1Z5",
+         "period": "2026-12", "paid_total": 3600, "status": "open"},
+        {"vendor_name": "Bisleri Water Supply", "vendor_gstin": "29ABCDE1234F1Z5",
+         "period": "2026-11", "paid_total": 1200, "status": "closed"},
+        {"vendor_name": "AquaPure", "vendor_gstin": "",
+         "period": "2026-12", "paid_total": 500, "status": "open"},
+    ]
+    out = V.suggest_vendors(ledgers, "bis")
+    assert len(out) == 1                       # one vendor, two periods collapsed
+    assert out[0]["key"] == "bisleri-water-supply"
+    assert out[0]["name"] == "Bisleri Water Supply"
+    assert out[0]["gstin"] == "29ABCDE1234F1Z5"
+    assert out[0]["period_balance"] == 3600    # the open period's running balance
+
+    # empty query lists recent vendors (for the "show known vendors" affordance)
+    everyone = V.suggest_vendors(ledgers, "")
+    assert {v["key"] for v in everyone} == {"bisleri-water-supply", "aquapure"}
+
+
 def test_reconcile_preview():
     short = V.reconcile_preview({"paid_total": 900}, 1000)
     assert (short["shortfall"], short["credit"], short["difference"]) == (100, 0, 100)

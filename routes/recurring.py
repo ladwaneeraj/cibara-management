@@ -209,6 +209,25 @@ def vendor_ledgers_list():
         return jsonify(success=False, message=str(e)), 500
 
 
+@recurring_bp.route("/expenses/vendors/suggest", methods=["GET"])
+@requires_permission("expense.view")
+def vendor_suggest():
+    """Autocomplete the 'paid to' field from known vendors (their ledgers),
+    so the same vendor is reused by one name instead of re-typed."""
+    try:
+        q = request.args.get("q", "")
+        try:
+            limit = max(1, min(20, int(request.args.get("limit", 8) or 8)))
+        except (TypeError, ValueError):
+            limit = 8
+        ledgers = vendor_ledger_service.list_ledgers()
+        vendors = vendor_ledger_service.suggest_vendors(ledgers, q, limit)
+        return jsonify(success=True, vendors=vendors)
+    except Exception as e:
+        logger.error(f"vendor_suggest failed: {e}")
+        return jsonify(success=False, message=str(e)), 500
+
+
 @recurring_bp.route("/vendor_ledger/<doc_id>", methods=["GET"])
 @requires_permission("expense.view")
 def vendor_ledger_detail(doc_id):

@@ -139,7 +139,7 @@ def suggest_vendors(ledgers: list, q: str = "", limit: int = 8) -> list:
         agg = by_key.get(k)
         if agg is None:
             agg = {"name": name, "key": k, "gstin": "", "period_balance": 0,
-                   "_rank": -1, "_open_rank": -1}
+                   "ledger_id": "", "_rank": -1, "_open_rank": -1}
             by_key[k] = agg
         gstin = (l.get("vendor_gstin") or "").strip()
         if gstin:
@@ -151,6 +151,7 @@ def suggest_vendors(ledgers: list, q: str = "", limit: int = 8) -> list:
         if l.get("status") == STATUS_OPEN and rank >= agg["_open_rank"]:
             agg["_open_rank"] = rank
             agg["period_balance"] = int(l.get("paid_total", 0) or 0)
+            agg["ledger_id"] = l.get("_doc_id", "") or _ledger_id(k, l.get("period", ""))
 
     def _match_rank(agg) -> int:
         if not ql:
@@ -166,7 +167,8 @@ def suggest_vendors(ledgers: list, q: str = "", limit: int = 8) -> list:
     rows.sort(key=lambda t: (t[0], -t[1]["period_balance"], -t[1]["_rank"],
                              t[1]["name"].lower()))
     return [{"name": a["name"], "key": a["key"], "gstin": a["gstin"],
-             "period_balance": a["period_balance"]} for _, a in rows[:limit]]
+             "period_balance": a["period_balance"], "ledger_id": a["ledger_id"]}
+            for _, a in rows[:limit]]
 
 
 # ---------------------------------------------------------------------------

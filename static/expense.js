@@ -410,11 +410,15 @@ function _initVendorAutocomplete(inputId, boxId, hintId, gstinId) {
     if (gstinEl && v.gstin) gstinEl.value = v.gstin;
     else if (!gstinEl) input.dataset.gstin = v.gstin || "";
     if (hint) {
-      if (v.period_balance > 0) {
+      if (v.period_balance > 0 && v.ledger_id) {
         hint.style.display = "block";
-        hint.textContent = "On this vendor's tab this month: ₹" +
-          Number(v.period_balance).toLocaleString("en-IN");
-      } else { hint.style.display = "none"; }
+        hint.style.cursor = "pointer";
+        hint.style.color = "#3182ce";
+        hint.innerHTML = "On this vendor's tab this month: ₹" +
+          Number(v.period_balance).toLocaleString("en-IN") +
+          ' <span style="text-decoration:underline;">view / attach bill</span>';
+        hint.onclick = () => { if (typeof window.openVendorTab === "function") window.openVendorTab(v.ledger_id); };
+      } else { hint.style.display = "none"; hint.onclick = null; }
     }
     hide();
   }
@@ -456,9 +460,115 @@ function _initVendorAutocomplete(inputId, boxId, hintId, gstinId) {
   });
 }
 
+// ─── Vendor running tab (drill-in): payments + attach the one month-end bill ──
+const VTAB_RATES = [0, 5, 12, 18];
+function _vtabSk() {
+  const bar = (w) => `<div style="height:12px;width:${w};border-radius:4px;background:#edf2f7;margin-bottom:9px;"></div>`;
+  return bar("55%") + bar("82%") + bar("70%") + bar("40%");
+}
+async function openVendorTab(ledgerId) {
+  if (!ledgerId) return;
+  const modal = document.getElementById("vendor-tab-modal");
+  const body = document.getElementById("vendor-tab-body");
+  if (!modal || !body) return;
+  body.innerHTML = _vtabSk();
+  modal.classList.add("show");
+  try {
+    const res = await apiFetch("/vendor_ledger/" + encodeURIComponent(ledgerId), { method: "GET" });
+    const data = await res.json().catch(() => null);
+    if (!data || !data.success || !data.ledger) {
+      body.innerHTML = '<div style="color:#e53e3e;font-size:0.85rem;">Could not load this vendor tab.</div>';
+      return;
+    }
+    _renderVendorTab(data.ledger);
+  } catch (e) {
+    body.innerHTML = '<div style="color:#e53e3e;font-size:0.85rem;">Could not load this vendor tab.</div>';
+  }
+}
+function _renderVendorTab(l) {
+  const body = document.getElementById("vendor-tab-body");
+  const paid = Number(l.paid_total || 0);
+  const payments = (l.payments || []).slice().reverse();
+  const closed = l.status && l.status !== "open";
+  const rows = payments.length ? payments.map((p) =>
+    `<div style="display:flex;justify-content:space-between;padding:0.4rem 0;border-bottom:1px solid #f1f5f9;font-size:0.85rem;">` +
+    `<span>${_fmtDateIN(p.date)} · ${_escHtml((p.method || "").toUpperCase())}</span>` +
+    `<span>₹${Number(p.amount || 0).toLocaleString("en-IN")}</span></div>`).join("") :
+    '<div style="color:#718096;font-size:0.82rem;padding:0.4rem 0;">No payments yet.</div>';
+  const attach = closed
+    ? `<div style="margin-top:0.8rem;padding:0.6rem;background:#f0fff4;border:1px solid #c6f6d5;border-radius:8px;font-size:0.82rem;color:#276749;">Bill ${_escHtml(l.bill_number || "")} booked · ₹${Number(l.bill_amount || 0).toLocaleString("en-IN")}.</div>`
+    : `<div style="margin-top:0.9rem;border-top:1px solid #edf2f7;padding-top:0.8rem;">
+         <div style="font-weight:600;font-size:0.85rem;margin-bottom:0.5rem;">Attach the month-end bill</div>
+         <div style="display:flex;gap:0.5rem;margin-bottom:0.5rem;">
+           <div style="flex:1;"><label style="font-size:0.72rem;color:#718096;">Bill amount (₹)</label><input type="number" id="vtab-bill-amount" class="form-control" style="font-size:0.85rem;padding:0.4rem;" /></div>
+           <div style="flex:1;"><label style="font-size:0.72rem;color:#718096;">Bill no.</label><input type="text" id="vtab-bill-number" class="form-control" style="font-size:0.85rem;padding:0.4rem;" /></div>
+         </div>
+         <div style="display:flex;gap:0.5rem;margin-bottom:0.5rem;">
+           <div style="flex:1;"><label style="font-size:0.72rem;color:#718096;">Bill date</label><input type="date" id="vtab-bill-date" class="form-control" style="font-size:0.85rem;padding:0.4rem;" /></div>
+           <div style="flex:1;"><label style="font-size:0.72rem;color:#718096;">Taxable (₹)</label><input type="number" id="vtab-taxable" class="form-control" style="font-size:0.85rem;padding:0.4rem;" /></div>
+         </div>
+         <div style="margin-bottom:0.5rem;"><label style="font-size:0.72rem;color:#718096;">GST rate</label>
+           <div id="vtab-rates" style="display:flex;gap:0.4rem;margin-top:0.25rem;">`
+           + VTAB_RATES.map((r) => `<button type="button" class="vtab-rate" data-r="${r}" style="flex:1;padding:0.3rem;border:1px solid #e2e8f0;border-radius:6px;background:#fff;font-size:0.8rem;cursor:pointer;">${r === 0 ? "None" : r + "%"}</button>`).join("")
+           + `</div></div>
+         <div id="vtab-reco" aria-live="polite" style="font-size:0.8rem;margin-bottom:0.6rem;color:#4a5568;"></div>
+         <button type="button" id="vtab-book" class="btn btn-primary" style="width:100%;padding:0.5rem;">Book bill &amp; reconcile</button>
+       </div>`;
+  body.innerHTML =
+    `<div style="display:flex;align-items:center;gap:0.6rem;margin-bottom:0.3rem;">
+       <div style="width:38px;height:38px;border-radius:50%;background:#ebf4ff;color:#3182ce;display:flex;align-items:center;justify-content:center;font-weight:600;">${_escHtml((l.vendor_name || "V").slice(0, 2).toUpperCase())}</div>
+       <div style="flex:1;"><div style="font-weight:600;font-size:0.95rem;">${_escHtml(l.vendor_name || "Vendor")}</div>
+       <div style="font-size:0.72rem;color:#718096;">${l.vendor_gstin ? _escHtml(l.vendor_gstin) + " · " : ""}${_escHtml(l.period || "")}</div></div>
+       <div style="text-align:right;"><div style="font-size:0.72rem;color:#718096;">${closed ? "Bill" : "Paid, awaiting bill"}</div><div style="font-size:1.15rem;font-weight:700;">₹${paid.toLocaleString("en-IN")}</div></div>
+     </div>
+     <div style="margin-top:0.6rem;">${rows}</div>${attach}`;
+  if (closed) return;
+  let rate = 0;
+  const recoEl = document.getElementById("vtab-reco");
+  function updateReco() {
+    const bill = parseFloat(document.getElementById("vtab-bill-amount")?.value) || 0;
+    if (bill <= 0) { recoEl.textContent = ""; return; }
+    const diff = bill - paid;
+    if (diff > 0) recoEl.innerHTML = `Bill is ₹${diff.toLocaleString("en-IN")} <b>more</b> than paid — booked as a final balancing expense.`;
+    else if (diff < 0) recoEl.innerHTML = `Bill is ₹${(-diff).toLocaleString("en-IN")} <b>less</b> — kept as a carry-forward credit.`;
+    else recoEl.textContent = "Bill matches what was paid.";
+  }
+  document.getElementById("vtab-bill-amount")?.addEventListener("input", updateReco);
+  body.querySelectorAll(".vtab-rate").forEach((b) => b.addEventListener("click", () => {
+    rate = parseInt(b.dataset.r, 10) || 0;
+    body.querySelectorAll(".vtab-rate").forEach((x) => { x.style.background = "#fff"; x.style.color = "#000"; });
+    b.style.background = "#ebf4ff"; b.style.color = "#3182ce";
+  }));
+  document.getElementById("vtab-book")?.addEventListener("click", async () => {
+    const bill = parseFloat(document.getElementById("vtab-bill-amount")?.value) || 0;
+    if (bill <= 0) { showNotification("Enter the bill amount", "error"); return; }
+    const taxable = parseFloat(document.getElementById("vtab-taxable")?.value) || 0;
+    const gst = rate > 0 && taxable > 0 ? Math.round(taxable * rate / 100) : 0;
+    const btn = document.getElementById("vtab-book");
+    if (btn) { btn.disabled = true; btn.textContent = "Booking…"; }
+    try {
+      const res = await apiFetch("/vendor_ledger/" + encodeURIComponent(l._doc_id) + "/close", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ bill_amount: bill, bill_number: document.getElementById("vtab-bill-number")?.value || "", bill_date: document.getElementById("vtab-bill-date")?.value || "", taxable_amount: taxable, gst_rate: rate, gst_amount: gst, book_shortfall: true }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!data || !data.success) { showNotification((data && data.message) || "Could not book the bill", "error"); if (btn) { btn.disabled = false; btn.textContent = "Book bill & reconcile"; } return; }
+      document.getElementById("vendor-tab-modal")?.classList.remove("show");
+      showNotification("Bill booked and reconciled", "success");
+      if (typeof window.refreshTransactionsView === "function") window.refreshTransactionsView();
+      else debouncedFetchData();
+    } catch (e) { showNotification("Error: " + e.message, "error"); if (btn) { btn.disabled = false; btn.textContent = "Book bill & reconcile"; } }
+  });
+}
+window.openVendorTab = openVendorTab;
+
 function initializeExpense() {
   _initExpenseDatePickers();
   _initExpenseSelects();
+  const _vtabClose = document.getElementById("vendor-tab-close");
+  if (_vtabClose) _vtabClose.addEventListener("click", () => document.getElementById("vendor-tab-modal")?.classList.remove("show"));
+  const _vtabModal = document.getElementById("vendor-tab-modal");
+  if (_vtabModal) _vtabModal.addEventListener("click", (e) => { if (e.target === _vtabModal) _vtabModal.classList.remove("show"); });
   _initVendorAutocomplete("expense-vendor-name", "expense-vendor-suggest", "expense-vendor-hint", "expense-vendor-gstin");
   _initVendorAutocomplete("expense-adv-vendor", "expense-adv-vendor-suggest", "expense-adv-vendor-hint", null);
   const advChk = document.getElementById("expense-advance");

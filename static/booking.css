@@ -1588,6 +1588,8 @@
 .blk-cal-title { font-weight: 600; font-size: 0.92rem; color: var(--dark, #1a202c); }
 .blk-nav { display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--border, #eef1f6); background: #fff; border-radius: 9px; width: 1.9rem; height: 1.9rem; cursor: pointer; font-size: 1.05rem; line-height: 1; color: var(--gray, #64748b); transition: background 0.12s, color 0.12s; }
 .blk-nav:hover { background: #f1f5f9; color: var(--dark, #1a202c); }
+.blk-nav[disabled] { opacity: 0.3; cursor: not-allowed; }
+.blk-nav[disabled]:hover { background: #fff; color: var(--gray, #64748b); }
 
 /* Legend — small, quiet, one line under the month header. */
 .blk-legend { display: flex; gap: 0.9rem; font-size: 0.7rem; color: #94a3b8; margin: 0 0 0.6rem; flex-wrap: wrap; }
@@ -1665,6 +1667,32 @@
 .blk-picked { margin-top: 0.75rem; font-size: 0.82rem; color: var(--gray, #64748b); padding: 0.55rem 0.7rem; border-radius: 9px; background: #f8fafc; border: 1px solid var(--border, #e5e9f0); }
 .blk-picked.active { color: var(--dark, #1a202c); }
 .blk-picked strong { color: var(--dark, #0f172a); }
+/* Block period: one range picker (start → end date & time). */
+#blocks-range.form-control {
+  width: 100%; padding: 0.6rem 0.7rem; border: 1px solid #e2e8f0; border-radius: 10px;
+  font-size: 0.9rem; font-weight: 500; color: #1e293b; background: #fff; cursor: pointer;
+}
+#blocks-range.form-control:focus {
+  outline: none; border-color: var(--primary, #4c51bf);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary, #4c51bf) 15%, transparent);
+}
+.form-label small { color: #94a3b8; font-weight: 400; }
+
+/* Segmented scope control (premium pill toggle). */
+.blk-seg {
+  display: flex; gap: 4px; padding: 4px;
+  background: #f1f5f9; border: 1px solid #e2e8f0; border-radius: 12px;
+}
+.blk-seg-btn {
+  flex: 1; padding: 0.55rem 0.5rem; border: 0; border-radius: 9px;
+  background: transparent; color: #64748b; font-size: 0.85rem; font-weight: 600;
+  cursor: pointer; transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+.blk-seg-btn:hover { color: #334155; }
+.blk-seg-btn.active {
+  background: #fff; color: var(--primary, #4c51bf);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+}
 
 /* Free "Confirm on WhatsApp" button on each booking card (opens wa.me pre-filled). */
 .booking-actions { margin-top: 0.6rem; }

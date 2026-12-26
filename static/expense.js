@@ -395,19 +395,20 @@ function _initExpenseSelects() {
 // ─── Vendor autocomplete (dedup: reuse one saved vendor name) ───────────────
 // Suggests known vendors (from their ledgers) under the vendor-name field so
 // the same supplier is picked by one name instead of re-typed five ways.
-let _vendorSuggestTimer = null;
-function _initVendorAutocomplete() {
-  const input = document.getElementById("expense-vendor-name");
-  const box = document.getElementById("expense-vendor-suggest");
-  const hint = document.getElementById("expense-vendor-hint");
-  const gstinEl = document.getElementById("expense-vendor-gstin");
+function _initVendorAutocomplete(inputId, boxId, hintId, gstinId) {
+  const input = document.getElementById(inputId);
+  const box = document.getElementById(boxId);
+  const hint = hintId ? document.getElementById(hintId) : null;
+  const gstinEl = gstinId ? document.getElementById(gstinId) : null;
   if (!input || !box || input._vendorAcWired) return;
   input._vendorAcWired = true;
+  let timer = null;
 
   const hide = () => { box.style.display = "none"; box.innerHTML = ""; };
   function pick(v) {
     input.value = v.name || "";
     if (gstinEl && v.gstin) gstinEl.value = v.gstin;
+    else if (!gstinEl) input.dataset.gstin = v.gstin || "";
     if (hint) {
       if (v.period_balance > 0) {
         hint.style.display = "block";
@@ -445,8 +446,9 @@ function _initVendorAutocomplete() {
   }
   input.addEventListener("input", () => {
     if (hint) hint.style.display = "none";
-    clearTimeout(_vendorSuggestTimer);
-    _vendorSuggestTimer = setTimeout(run, 220);
+    if (!gstinEl) input.dataset.gstin = "";
+    clearTimeout(timer);
+    timer = setTimeout(run, 220);
   });
   input.addEventListener("focus", () => { if (input.value.trim()) run(); });
   document.addEventListener("click", (e) => {
@@ -457,7 +459,10 @@ function _initVendorAutocomplete() {
 function initializeExpense() {
   _initExpenseDatePickers();
   _initExpenseSelects();
-  _initVendorAutocomplete();
+  _initVendorAutocomplete("expense-vendor-name", "expense-vendor-suggest", "expense-vendor-hint", "expense-vendor-gstin");
+  _initVendorAutocomplete("expense-adv-vendor", "expense-adv-vendor-suggest", "expense-adv-vendor-hint", null);
+  const advChk = document.getElementById("expense-advance");
+  if (advChk) advChk.addEventListener("change", _onAdvanceChange);
 
   const addExpenseBtn = document.getElementById("add-expense-btn");
   if (addExpenseBtn) addExpenseBtn.addEventListener("click", () => {
@@ -838,6 +843,12 @@ function _onCategoryChange() {
   _setDisplay("bill-fields", false);
   _setDisplay("gst-fields", false);
   _setDisplay("commission-fields", false);
+  _setDisplay("expense-extra-toggles", false);
+  _setDisplay("expense-advance-fields", false);
+  const _advReset = document.getElementById("expense-advance");
+  if (_advReset) _advReset.checked = false;
+  const _repReset = document.getElementById("expense-repeat");
+  if (_repReset) _repReset.checked = false;
 
   // Hide the invoice-photo attach section for categories that shouldn't
   // collect proof. Also drop any pending file the user attached before
@@ -918,9 +929,11 @@ function _onCategoryChange() {
     // no extra fields
   } else if (tier === "tier2") {
     _setDisplay("has-bill-group", true);
+    _setDisplay("expense-extra-toggles", true);
   } else if (tier === "tier3") {
     // purchase: bill is expected, auto-expand
     _setDisplay("has-bill-group", true);
+    _setDisplay("expense-extra-toggles", true);
     if (hasBillChk) {
       hasBillChk.checked = true;
       _setDisplay("bill-fields", true);
@@ -938,6 +951,28 @@ function _onCategoryChange() {
   // run after every rule above (including _updateSplitVisibility, which can
   // re-show the split block) or those rules would put fields back.
   _applySalaryHandoverUI(category === "salary" && _salaryHandsOverToPayroll());
+}
+
+function _onAdvanceChange() {
+  const on = document.getElementById("expense-advance")?.checked;
+  _setDisplay("expense-advance-fields", !!on);
+  const repeatLbl = document.getElementById("expense-repeat-label");
+  if (on) {
+    // A part-payment has no bill yet → collapse the bill/GST section and the
+    // repeat toggle; GST/ITC is booked only when the month-end bill is attached.
+    const hasBillChk = document.getElementById("expense-has-bill");
+    if (hasBillChk) hasBillChk.checked = false;
+    const hasGstChk = document.getElementById("expense-has-gst");
+    if (hasGstChk) hasGstChk.checked = false;
+    _setDisplay("bill-fields", false);
+    _setDisplay("gst-fields", false);
+    _setDisplay("has-bill-group", false);
+    if (repeatLbl) repeatLbl.style.display = "none";
+  } else {
+    const tier = CATEGORY_TIER[document.getElementById("expense-category")?.value || ""] || "tier2";
+    if (tier === "tier2" || tier === "tier3") _setDisplay("has-bill-group", true);
+    if (repeatLbl) repeatLbl.style.display = "";
+  }
 }
 
 function _onHasBillChange() {
@@ -1818,6 +1853,17 @@ async function submitExpense(e) {
     }
   }
 
+  // Validate: a vendor part-payment needs a vendor
+  const advanceChecked = document.getElementById("expense-advance")?.checked;
+  if (advanceChecked && !_expenseEditMode) {
+    const advVendor = document.getElementById("expense-adv-vendor")?.value?.trim();
+    if (!advVendor) {
+      showNotification("Enter the vendor for this part-payment", "error");
+      document.getElementById("expense-adv-vendor")?.focus();
+      return;
+    }
+  }
+
   const submitBtn = e.target.querySelector("button[type=submit]");
   if (submitBtn) {
     submitBtn.disabled = true;
@@ -1889,6 +1935,46 @@ async function submitExpense(e) {
         window.refreshStaffModule();
       }
       showNotification(advResult.message || "Advance recorded", "success");
+      return;
+    }
+
+    // ── Vendor part-payment → routed through the vendor running tab ──────────
+    // POSTs to /vendor_ledger/payment: the server writes the expense row AND
+    // links it to the {vendor, month} ledger (created on first payment). GST is
+    // NOT booked here — it's claimed when the month-end bill is attached. Never
+    // in edit mode (an existing row is edited normally).
+    if (advanceChecked && !_expenseEditMode) {
+      const advVendorEl = document.getElementById("expense-adv-vendor");
+      const vName = (advVendorEl?.value || "").trim();
+      const vpRes = await apiFetch("/vendor_ledger/payment", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          vendor_name: vName,
+          amount: amount,
+          date: date,
+          category: category,
+          payment_method: paymentMethod,
+          expense_type: type,
+          vendor_gstin: advVendorEl?.dataset.gstin || "",
+          description: description || "",
+        }),
+      });
+      const vpResult = await vpRes.json().catch(() => null);
+      if (!vpResult) throw new Error(`Server error: ${vpRes.status}`);
+      if (!vpResult.success) {
+        showNotification(vpResult.message || "Could not record payment", "error");
+        if (submitBtn) { submitBtn.disabled = false; submitBtn.innerHTML = '<i class="fas fa-check"></i> Save Expense'; }
+        return;
+      }
+      document.getElementById("expense-modal")?.classList.remove("show");
+      _pinExpenseDate(date);
+      const bal = vpResult.ledger && vpResult.ledger.paid_total;
+      showNotification(
+        `₹${amount} added to ${vName}'s tab` + (bal ? ` (₹${Number(bal).toLocaleString("en-IN")} this month)` : ""),
+        "success");
+      if (typeof window.refreshTransactionsView === "function") window.refreshTransactionsView();
+      else debouncedFetchData();
       return;
     }
 
@@ -2096,6 +2182,28 @@ async function submitExpense(e) {
       // add/edit shows up there immediately.
       if (typeof window.refreshReportsView === "function") {
         window.refreshReportsView();
+      }
+
+      // "Repeat every month" → also create a recurring template so this bill
+      // resurfaces when due (draft-to-confirm; it never auto-posts).
+      if (!wasEdit && document.getElementById("expense-repeat")?.checked) {
+        const day = parseInt((date || "").slice(8, 10), 10) || 1;
+        try {
+          const rr = await apiFetch("/recurring", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              name: description || category,
+              category, amount, payment_method: paymentMethod,
+              expense_type: type, frequency: "monthly", day_of_month: day,
+              vendor_name: payload.vendor_name || "",
+              vendor_gstin: payload.vendor_gstin || "",
+              notes: description || "",
+            }),
+          });
+          const rrOk = (await rr.json().catch(() => null))?.success;
+          if (rrOk) showNotification("Saved as a monthly recurring bill too", "success", 2500);
+        } catch (e) { console.warn("recurring template create skipped:", e); }
       }
     } else {
       rollback(result.message || "server rejected it");

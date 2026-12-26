@@ -5486,6 +5486,29 @@
               style="font-size:1rem;font-weight:600;padding:0.42rem 0.6rem;" />
           </div>
 
+          <!-- Vendor part-payment (bill later) + recurring; purchase-type categories -->
+          <div id="expense-extra-toggles" style="display:none;margin-bottom:0.6rem;">
+            <label style="display:flex;align-items:center;gap:0.5rem;cursor:pointer;font-size:0.85rem;font-weight:500;">
+              <input type="checkbox" id="expense-advance" style="width:15px;height:15px;accent-color:#3182ce;" />
+              Part-payment to a vendor (bill comes later)
+            </label>
+            <div id="expense-advance-fields" style="display:none;margin:0.5rem 0;background:#f7fafc;border-radius:8px;padding:0.6rem;border:1px solid #e2e8f0;">
+              <label class="form-label" for="expense-adv-vendor" style="font-size:0.78rem;">Vendor / Supplier</label>
+              <div style="position:relative;">
+                <input type="text" class="form-control" id="expense-adv-vendor" autocomplete="off"
+                  placeholder="Vendor name" style="font-size:0.88rem;padding:0.42rem 0.6rem;" />
+                <div id="expense-adv-vendor-suggest" role="listbox"
+                  style="display:none;position:absolute;left:0;right:0;top:100%;z-index:30;background:#fff;border:1px solid #e2e8f0;border-radius:8px;margin-top:2px;max-height:220px;overflow:auto;box-shadow:0 4px 12px rgba(0,0,0,0.08);"></div>
+              </div>
+              <div id="expense-adv-vendor-hint" style="display:none;font-size:0.72rem;color:#718096;margin-top:3px;"></div>
+              <div style="font-size:0.72rem;color:#3182ce;margin-top:4px;">Adds to the vendor's running tab — attach the one bill at month-end to book GST.</div>
+            </div>
+            <label id="expense-repeat-label" style="display:flex;align-items:center;gap:0.5rem;cursor:pointer;font-size:0.85rem;font-weight:500;margin-top:0.35rem;">
+              <input type="checkbox" id="expense-repeat" style="width:15px;height:15px;accent-color:#3182ce;" />
+              Repeat every month (rent, subscriptions…)
+            </label>
+          </div>
+
           <!-- Divider + Bill section -->
           <div id="has-bill-group" style="display:none;margin-bottom:0.5rem;">
             <div style="border-top:1px solid #edf2f7;margin-bottom:0.65rem;"></div>

@@ -1434,7 +1434,7 @@ tr.rp-svc-voided .rp-actions-cell { opacity:.9; }
     visibleCount: PAGE_SIZE,
     loading: false,
     dateRange: { start: null, end: null },
-    filters: { search: "", payment: "all", status: "all" },
+    filters: { search: "", payment: "all", status: "all", id: "all", recordedBy: "all" },
     lastLoadedRange: null, // tracks what range was last fetched
     _reqId: 0,            // incremented on every fetch; detects stale responses
   };
@@ -1887,6 +1887,14 @@ tr.rp-svc-voided .rp-actions-cell { opacity:.9; }
         <option value="active">Active</option>
         <option value="completed">Checked Out</option>
       </select>
+      <select id="reg-id-filter" title="Guest ID document">
+        <option value="all">All IDs</option>
+        <option value="missing">ID not uploaded</option>
+        <option value="uploaded">ID uploaded</option>
+      </select>
+      <select id="reg-recordedby-filter" title="Who recorded the ID" style="display:none;">
+        <option value="all">Recorded by: anyone</option>
+      </select>
       <input type="text" class="reg-search-input" id="reg-search" placeholder="Name / Room / Mobile…" />
     </div>`
       : `
@@ -2237,6 +2245,25 @@ tr.rp-svc-voided .rp-actions-cell { opacity:.9; }
           applyFilters();
         }, 220),
       );
+
+    // Admin-only: ID-document status + "recorded by" filters. These need the
+    // doc status for *every* loaded row (not just the visible page), so they
+    // first make sure the whole register's doc info is cached, then refresh
+    // the "recorded by" options from it and re-filter.
+    const idf = dom("reg-id-filter"),
+      rbf = dom("reg-recordedby-filter");
+    if (idf)
+      idf.addEventListener("change", () => {
+        state.filters.id = idf.value;
+        if (rbf) rbf.style.display = idf.value === "uploaded" ? "" : "none";
+        if (idf.value !== "uploaded") { state.filters.recordedBy = "all"; if (rbf) rbf.value = "all"; }
+        _ensureDocInfoAll(() => { _rebuildRecordedByOptions(); applyFilters(); });
+      });
+    if (rbf)
+      rbf.addEventListener("change", () => {
+        state.filters.recordedBy = rbf.value;
+        applyFilters();
+      });
 
     const rb = dom("reg-refresh-btn");
     if (rb) rb.addEventListener("click", () => loadData(true));
@@ -2857,7 +2884,7 @@ tr.rp-svc-voided .rp-actions-cell { opacity:.9; }
   // ── Filters ───────────────────────────────────────────────────────────────────
   function applyFilters() {
     let f = [...state.allEntries];
-    const { search, payment, status } = state.filters;
+    const { search, payment, status, id, recordedBy } = state.filters;
 
     if (search)
       f = f.filter(
@@ -2886,6 +2913,35 @@ tr.rp-svc-voided .rp-actions-cell { opacity:.9; }
             return true;
         }
       });
+
+    // ID-document filters (admin). Doc status/capturers are loaded for every
+    // row before this runs (the filter handler calls _ensureDocInfoAll first).
+    // Self-heal: if a later load (silent refresh, status switch) brought in
+    // rows we have no status for yet, fetch them once and re-filter, so an
+    // unknown row is never silently dropped by the uploaded/missing test.
+    if (id !== "all" && !state._ensuringDocInfo &&
+        state.allEntries.some((e) => {
+          const m = (e.guest_mobile || "").trim();
+          return m && !_docStatus.has(m);
+        })) {
+      state._ensuringDocInfo = true;
+      _ensureDocInfoAll(() => {
+        state._ensuringDocInfo = false;
+        _rebuildRecordedByOptions();
+        applyFilters();
+      });
+    }
+    if (id === "missing")
+      f = f.filter((e) => {
+        const m = (e.guest_mobile || "").trim();
+        return !m || _docStatus.get(m) === false; // no mobile ⇒ no ID on file
+      });
+    else if (id === "uploaded") {
+      f = f.filter((e) => _docStatus.get((e.guest_mobile || "").trim()) === true);
+      if (recordedBy && recordedBy !== "all")
+        f = f.filter((e) =>
+          (_docCapturers.get((e.guest_mobile || "").trim()) || []).includes(recordedBy));
+    }
 
     state.filteredEntries = f;
     state.visibleCount = PAGE_SIZE; // new filter/search -> back to first page
@@ -3977,6 +4033,9 @@ tr.rp-svc-voided .rp-actions-cell { opacity:.9; }
   // "not checked yet", which is a third state and must not be drawn as
   // either of the other two.
   const _docStatus = new Map();
+  // mobile -> array of staff names who recorded this guest's ID (for the
+  // admin "recorded by" filter). Filled from the same batch_check response.
+  const _docCapturers = new Map();
 
   // Three visually distinct states, because "we have not checked" reading
   // as "has documents" is the failure that hid missing IDs from view:
@@ -4017,6 +4076,24 @@ tr.rp-svc-voided .rp-actions-cell { opacity:.9; }
   // rows, which re-rendered without any check at all and stayed unmarked,
   // and it stops a filter change from re-reading every customer document
   // in the period.
+  // Fetch ID-doc status + capturer names for a set of mobiles and merge into
+  // the caches. Throws on failure so callers can leave the mobiles "unknown".
+  async function _fetchDocInfo(mobiles) {
+    const res = await apiFetch("/batch_check_customer_docs", {
+      method:  "POST",
+      headers: { "Content-Type": "application/json" },
+      body:    JSON.stringify({ mobiles }),
+    });
+    const data = await res.json();
+    if (!data.success) throw new Error(data.message || "check failed");
+    const withDocs = new Set(data.mobiles_with_docs || []);
+    const caps = data.docs_capturers || {};
+    mobiles.forEach(m => {
+      _docStatus.set(m, withDocs.has(m));
+      _docCapturers.set(m, Array.isArray(caps[m]) ? caps[m] : []);
+    });
+  }
+
   async function _checkAndShowDocButtons(force) {
     _paintDocButtons();
 
@@ -4028,22 +4105,41 @@ tr.rp-svc-voided .rp-actions-cell { opacity:.9; }
     if (!mobiles.length) return;
 
     try {
-      const res  = await apiFetch("/batch_check_customer_docs", {
-        method:  "POST",
-        headers: { "Content-Type": "application/json" },
-        body:    JSON.stringify({ mobiles }),
-      });
-      const data = await res.json();
-      if (!data.success) throw new Error(data.message || "check failed");
-
-      const withDocs = new Set(data.mobiles_with_docs || []);
-      mobiles.forEach(m => _docStatus.set(m, withDocs.has(m)));
+      await _fetchDocInfo(mobiles);
       _paintDocButtons();
     } catch (_) {
       // Nothing enters the cache on failure, so these mobiles stay in the
       // "unknown" state and are retried on the next render rather than
       // being silently written off as "has documents".
     }
+  }
+
+  // Admin filters need doc info for EVERY loaded row, not just the visible
+  // page. Fetch the uncached mobiles across all entries, then run `done`.
+  async function _ensureDocInfoAll(done) {
+    const mobiles = [...new Set(
+      state.allEntries.map(e => e.guest_mobile).filter(m => m && m.trim())
+    )].filter(m => !_docStatus.has(m));
+    try { if (mobiles.length) await _fetchDocInfo(mobiles); }
+    catch (_) { /* best-effort; filter works on whatever is already cached */ }
+    if (typeof done === "function") done();
+  }
+
+  // Populate the admin "recorded by" dropdown from the capturer names seen
+  // across loaded rows, keeping the current selection if it still exists.
+  function _rebuildRecordedByOptions() {
+    const sel = dom("reg-recordedby-filter");
+    if (!sel) return;
+    const names = new Set();
+    state.allEntries.forEach(e =>
+      (_docCapturers.get(e.guest_mobile) || []).forEach(n => n && names.add(n)));
+    const sorted = [...names].sort((a, b) => a.localeCompare(b));
+    const cur = state.filters.recordedBy;
+    sel.innerHTML =
+      '<option value="all">Recorded by: anyone</option>' +
+      sorted.map(n => `<option value="${escapeAttr(n)}">${escHtml(n)}</option>`).join("");
+    sel.value = sorted.includes(cur) ? cur : "all";
+    state.filters.recordedBy = sel.value;
   }
 
   // ── Upload a missing ID straight from the register row ──────────────────

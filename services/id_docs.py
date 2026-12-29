@@ -395,8 +395,24 @@ def _public(rec: dict, *, include_removed_detail: bool = True) -> dict:
     return out
 
 
+def _capturer_names(snaps) -> list[str]:
+    """Distinct names of staff who captured the given id-doc snapshots, in
+    first-seen order. Used for the Register "recorded by" filter — read from
+    the customer summary so it needs no extra per-row subcollection reads."""
+    names: list[str] = []
+    seen: set[str] = set()
+    for s in snaps:
+        by = (s.to_dict() or {}).get("captured_by") or {}
+        name = (by.get("name") or by.get("userId") or "").strip()
+        if name and name.lower() not in seen:
+            seen.add(name.lower())
+            names.append(name)
+    return names
+
+
 def _refresh_customer_summary(mobile: str) -> int:
-    """Recount active documents and store the count on the customer doc."""
+    """Recount active documents and store the count + capturer names on the
+    customer doc (the Register reads both from here, no extra reads)."""
     try:
         snaps = list(_docs_ref(mobile).where("status", "==", "active").stream())
         n = len(snaps)
@@ -404,7 +420,8 @@ def _refresh_customer_summary(mobile: str) -> int:
         logger.warning("id_docs: recount failed for %s: %s", mobile, e)
         return -1
     _customer_ref(mobile).set(
-        {"id_doc_count": n, "has_id_docs": n > 0, "id_docs_updated_at": now_iso()},
+        {"id_doc_count": n, "has_id_docs": n > 0,
+         "id_doc_capturers": _capturer_names(snaps), "id_docs_updated_at": now_iso()},
         merge=True)
     return n
 

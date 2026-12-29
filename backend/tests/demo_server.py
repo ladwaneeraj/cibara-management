@@ -93,6 +93,14 @@ def seed(client):
         if (d.to_dict() or {}).get("group_booking_id"):
             boot.DB.collection("bookings").document(d.id).set({"id_collected": True}, merge=True)
 
+    # Seed ID-document status + capturer so the Register's admin "ID / recorded
+    # by" filter has something to show: two guests have an ID on file (recorded
+    # by different staff), the rest read as "not uploaded".
+    for mob, caps in (("9876543210", ["Asha Admin"]), ("9876500002", ["Manan Manager"])):
+        boot.DB.collection("customers").document(mob).set(
+            {"id_doc_count": 1, "has_id_docs": True, "id_doc_capturers": caps,
+             "id_docs_updated_at": time.strftime("%Y-%m-%dT%H:%M:%S")}, merge=True)
+
     now = int(time.time() * 1000)
     boot.DB.collection("guestRequests").document("demo1").set({
         "uid": "anon", "room": "202", "stayId": "x", "guestName": "Priya Sharma", "kind": "extra_items",

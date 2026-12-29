@@ -506,7 +506,12 @@ def batch_check_customer_docs():
     Uses Firestore getAll() for a single round-trip regardless of list size.
 
     Body:  { "mobiles": ["9876543210", ...] }
-    Returns: { "success": true, "mobiles_with_docs": ["9876543210", ...] }
+    Returns: { "success": true, "mobiles_with_docs": ["9876543210", ...],
+               "docs_capturers": { "9876543210": ["Asha", ...] } }
+
+    `docs_capturers` (staff who recorded each guest's ID) is read straight
+    from the customer summary doc, so it costs no extra Firestore reads. It
+    powers the Register "recorded by" filter.
     """
     try:
         from config import db as _db
@@ -529,7 +534,7 @@ def batch_check_customer_docs():
         clean_keys, clean_to_raws = _group_mobiles_by_clean(raw_mobiles)
         clean_keys = clean_keys[:500]  # cap at 500 lookups
         if not clean_keys:
-            return jsonify(success=True, mobiles_with_docs=[])
+            return jsonify(success=True, mobiles_with_docs=[], docs_capturers={})
 
         cust_ref = _db.collection("customers")
 
@@ -537,14 +542,21 @@ def batch_check_customer_docs():
         # Chunk the mobile list so registers with 100+ entries work correctly.
         CHUNK = 100
         mobiles_with_docs = []
+        docs_capturers = {}
         for i in range(0, len(clean_keys), CHUNK):
             chunk = clean_keys[i:i + CHUNK]
             refs  = [cust_ref.document(m) for m in chunk]
             for snap in _db.get_all(refs):
-                if snap.exists and id_docs.active_count(snap.to_dict() or {}) > 0:
-                    mobiles_with_docs.extend(clean_to_raws.get(snap.id, [snap.id]))
+                cust = snap.to_dict() or {}
+                if snap.exists and id_docs.active_count(cust) > 0:
+                    raws = clean_to_raws.get(snap.id, [snap.id])
+                    mobiles_with_docs.extend(raws)
+                    caps = cust.get("id_doc_capturers") or []
+                    for r in raws:
+                        docs_capturers[r] = caps
 
-        return jsonify(success=True, mobiles_with_docs=mobiles_with_docs)
+        return jsonify(success=True, mobiles_with_docs=mobiles_with_docs,
+                       docs_capturers=docs_capturers)
     except Exception as e:
         logger.error(f"batch_check_customer_docs error: {e}")
         return jsonify(success=False, message=str(e)), 500

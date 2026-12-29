@@ -19,6 +19,33 @@ RUN:  python -m pytest tests/test_batch_check_customer_docs.py -q
 from __future__ import annotations
 
 from routes.customers import _group_mobiles_by_clean
+from services.id_docs import _capturer_names
+
+
+class _FakeSnap:
+    def __init__(self, d):
+        self._d = d
+
+    def to_dict(self):
+        return self._d
+
+
+def test_capturer_names_distinct_in_first_seen_order():
+    snaps = [
+        _FakeSnap({"captured_by": {"name": "Asha", "userId": "u1"}}),
+        _FakeSnap({"captured_by": {"name": "Ravi", "userId": "u2"}}),
+        _FakeSnap({"captured_by": {"name": "asha", "userId": "u1"}}),  # dup (case)
+    ]
+    assert _capturer_names(snaps) == ["Asha", "Ravi"]
+
+
+def test_capturer_names_falls_back_to_userid_and_skips_blanks():
+    snaps = [
+        _FakeSnap({"captured_by": {"name": "", "userId": "front-desk-1"}}),
+        _FakeSnap({"captured_by": {}}),   # no name/userId -> skipped
+        _FakeSnap({}),                     # no captured_by -> skipped
+    ]
+    assert _capturer_names(snaps) == ["front-desk-1"]
 
 
 def test_formatted_numbers_clean_to_the_same_storage_key():

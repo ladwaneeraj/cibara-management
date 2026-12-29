@@ -114,11 +114,38 @@
 .reg-quick-btn.rq-active { background: var(--primary, #3f51b5); color: #fff; border-color: var(--primary, #3f51b5); }
 .reg-filter-divider { width: 1px; background: #dde1ea; height: 20px; margin: 0 0.15rem; flex-shrink: 0; }
 .reg-filter-bar select {
-  padding: 0.25rem 0.4rem;
+  appearance: none; -webkit-appearance: none; -moz-appearance: none;
+  padding: 0.25rem 1.55rem 0.25rem 0.55rem;
   border: 1px solid #d8d8d8; border-radius: 6px;
-  font-size: 0.8rem; background: #fff; height: 30px;
+  font-size: 0.8rem; font-weight: 600; background-color: #fff; height: 30px;
   color: #444; cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%236c757d' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 0.55rem center;
+  transition: border-color 0.15s, box-shadow 0.15s, background-color 0.15s, color 0.15s;
 }
+.reg-filter-bar select:hover { border-color: #b7bdcc; }
+.reg-filter-bar select:focus {
+  outline: none; border-color: var(--primary, #3f51b5);
+  box-shadow: 0 0 0 3px rgba(63, 81, 181, 0.14);
+}
+/* The two ID filters carry a leading glyph (id-card / person) so they read
+   apart from the generic status/payment dropdowns at a glance. */
+#reg-id-filter, #reg-recordedby-filter { padding-left: 1.75rem; background-position: right 0.55rem center, left 0.5rem center; background-repeat: no-repeat, no-repeat; }
+#reg-id-filter {
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%236c757d' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E"),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2' y='4' width='20' height='16' rx='2'/%3E%3Ccircle cx='8' cy='10' r='2'/%3E%3Cpath d='M14 9h4M14 13h4M5 16c.5-1.4 1.8-2 3-2s2.5.6 3 2'/%3E%3C/svg%3E");
+}
+#reg-recordedby-filter {
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%236c757d' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E"),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2'/%3E%3Ccircle cx='12' cy='7' r='4'/%3E%3C/svg%3E");
+  border-color: #c7d2fe; color: #4338ca;
+}
+/* Engaged ID filter lights up in the app's status colours: amber = missing,
+   emerald = on file — so an admin sees the register is scoped at a glance. */
+#reg-id-filter[data-state="missing"]  { border-color: #f59f00; background-color: #fff8ec; color: #b45309; }
+#reg-id-filter[data-state="uploaded"] { border-color: #10b981; background-color: #ecfdf5; color: #047857; }
 .reg-search-input {
   flex: 1; min-width: 100px;
   padding: 0.25rem 0.5rem 0.25rem 1.8rem;
@@ -2252,9 +2279,11 @@ tr.rp-svc-voided .rp-actions-cell { opacity:.9; }
     // the "recorded by" options from it and re-filter.
     const idf = dom("reg-id-filter"),
       rbf = dom("reg-recordedby-filter");
+    if (idf) idf.dataset.state = idf.value; // neutral "all" on first paint
     if (idf)
       idf.addEventListener("change", () => {
         state.filters.id = idf.value;
+        idf.dataset.state = idf.value;
         if (rbf) rbf.style.display = idf.value === "uploaded" ? "" : "none";
         if (idf.value !== "uploaded") { state.filters.recordedBy = "all"; if (rbf) rbf.value = "all"; }
         _ensureDocInfoAll(() => { _rebuildRecordedByOptions(); applyFilters(); });

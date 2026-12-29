@@ -91,12 +91,16 @@
 }
 .reg-filter-row-one .reg-search-input { flex: 1; min-width: 140px; }
 .reg-date-range-wrap {
-  display: flex; align-items: center; gap: 0.3rem;
-  background: #fff; border: 1px solid #d8d8d8; border-radius: 6px;
-  padding: 0.2rem 0.5rem; height: 30px; cursor: pointer;
-  transition: border-color 0.15s;
+  display: flex; align-items: center; gap: 0.35rem;
+  background: #fff; border: 1px solid #d8d8d8; border-radius: 8px;
+  padding: 0.2rem 0.6rem; height: 32px; cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s;
 }
-.reg-date-range-wrap:focus-within { border-color: var(--primary, #3f51b5); }
+.reg-date-range-wrap:hover { border-color: #b7bdcc; }
+.reg-date-range-wrap:focus-within {
+  border-color: var(--primary, #3f51b5);
+  box-shadow: 0 0 0 3px rgba(63, 81, 181, 0.14);
+}
 .reg-date-range-wrap i { color: #6c757d; font-size: 0.75rem; flex-shrink: 0; }
 .reg-date-range-input {
   border: none; outline: none; font-size: 0.8rem;
@@ -104,20 +108,23 @@
   color: #333;
 }
 .reg-quick-btn {
-  padding: 0.18rem 0.5rem; border-radius: 12px;
-  border: 1px solid #d0d0d0; font-size: 0.71rem;
+  padding: 0 0.75rem; border-radius: 999px;
+  border: 1px solid #d0d0d0; font-size: 0.73rem;
   background: #fff; cursor: pointer; color: #555;
-  font-weight: 600; transition: all 0.15s; height: 24px;
+  font-weight: 600; transition: all 0.15s; height: 32px;
   line-height: 1;
 }
 .reg-quick-btn:hover { background: #e8eaf6; border-color: var(--primary, #3f51b5); color: var(--primary, #3f51b5); }
-.reg-quick-btn.rq-active { background: var(--primary, #3f51b5); color: #fff; border-color: var(--primary, #3f51b5); }
-.reg-filter-divider { width: 1px; background: #dde1ea; height: 20px; margin: 0 0.15rem; flex-shrink: 0; }
+.reg-quick-btn.rq-active {
+  background: var(--primary, #3f51b5); color: #fff; border-color: var(--primary, #3f51b5);
+  box-shadow: 0 1px 3px rgba(63, 81, 181, 0.35);
+}
+.reg-filter-divider { width: 1px; background: #dde1ea; height: 22px; margin: 0 0.2rem; flex-shrink: 0; }
 .reg-filter-bar select {
   appearance: none; -webkit-appearance: none; -moz-appearance: none;
   padding: 0.25rem 1.55rem 0.25rem 0.55rem;
-  border: 1px solid #d8d8d8; border-radius: 6px;
-  font-size: 0.8rem; font-weight: 600; background-color: #fff; height: 30px;
+  border: 1px solid #d8d8d8; border-radius: 8px;
+  font-size: 0.8rem; font-weight: 600; background-color: #fff; height: 32px;
   color: #444; cursor: pointer;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%236c757d' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
   background-repeat: no-repeat; background-position: right 0.55rem center;
@@ -148,13 +155,17 @@
 #reg-id-filter[data-state="uploaded"] { border-color: #10b981; background-color: #ecfdf5; color: #047857; }
 .reg-search-input {
   flex: 1; min-width: 100px;
-  padding: 0.25rem 0.5rem 0.25rem 1.8rem;
-  border: 1px solid #d8d8d8; border-radius: 6px;
-  font-size: 0.8rem; height: 30px;
-  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='%23aaa' stroke-width='2.5'%3E%3Ccircle cx='11' cy='11' r='8'%3E%3C/circle%3E%3Cline x1='21' y1='21' x2='16.65' y2='16.65'%3E%3C/line%3E%3C/svg%3E") no-repeat 0.45rem center;
-  transition: border-color 0.15s;
+  padding: 0.25rem 0.5rem 0.25rem 1.9rem;
+  border: 1px solid #d8d8d8; border-radius: 8px;
+  font-size: 0.8rem; height: 32px;
+  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='%23aaa' stroke-width='2.5'%3E%3Ccircle cx='11' cy='11' r='8'%3E%3C/circle%3E%3Cline x1='21' y1='21' x2='16.65' y2='16.65'%3E%3C/line%3E%3C/svg%3E") no-repeat 0.6rem center;
+  transition: border-color 0.15s, box-shadow 0.15s;
 }
-.reg-search-input:focus { outline: none; border-color: var(--primary, #3f51b5); }
+.reg-search-input:hover { border-color: #b7bdcc; }
+.reg-search-input:focus {
+  outline: none; border-color: var(--primary, #3f51b5);
+  box-shadow: 0 0 0 3px rgba(63, 81, 181, 0.14);
+}
 .reg-customers-btn {
   display: flex; align-items: center; gap: 0.3rem;
   padding: 0.25rem 0.75rem; height: 30px;

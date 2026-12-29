@@ -1909,10 +1909,11 @@ tr.rp-svc-voided .rp-actions-cell { opacity:.9; }
 
     const filterMarkup = _isAdmin
       ? `
-    <div class="reg-filter-row reg-filter-row-one">
+    <div class="reg-filter-row reg-filter-date-row">
       ${datePickerMarkup}
       ${dateButtons}
-      <span class="reg-filter-divider"></span>
+    </div>
+    <div class="reg-filter-row reg-filter-row-one">
       <select id="reg-payment-filter">
         <option value="all">All Payments</option>
         <option value="cash">Cash Only</option>
